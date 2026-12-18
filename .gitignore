@@ -1,0 +1,8 @@
+.tools/
+.vendor/
+eim_config.toml
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+*.log
