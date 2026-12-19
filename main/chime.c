@@ -1,0 +1,105 @@
+#include "chime.h"
+
+#include <math.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include "chime_output.h"
+#include "chime_schedule.h"
+
+enum { SAMPLE_RATE = CHIME_SAMPLE_RATE, PREVIEW = 4, FRAMES = 128 };
+static const unsigned frequencies[] = {1047, 523, 659, 784};
+static chime_schedule_t schedule;
+static atomic_uint volume_percent = 50;
+
+void chime_set_volume(unsigned percent)
+{
+    atomic_store_explicit(&volume_percent, percent > 100 ? 100 : percent, memory_order_relaxed);
+}
+
+unsigned chime_get_volume(void)
+{
+    return atomic_load_explicit(&volume_percent, memory_order_relaxed);
+}
+
+static void audio(unsigned frequency, unsigned duration_ms)
+{
+    int16_t samples[FRAMES * 2];
+    const unsigned total = SAMPLE_RATE * duration_ms / 1000;
+    const unsigned ramp = SAMPLE_RATE / 100;
+    const float step = 6.28318530718f * frequency / SAMPLE_RATE;
+    float phase = 0;
+    float gain = chime_get_volume() / 100.0f;
+    for (unsigned offset = 0; offset < total; offset += FRAMES) {
+        unsigned frames = total - offset < FRAMES ? total - offset : FRAMES;
+        float target_gain = chime_get_volume() / 100.0f;
+        float gain_step = (target_gain - gain) / frames;
+        for (unsigned i = 0; i < frames; ++i) {
+            gain += gain_step;
+            unsigned position = offset + i;
+            unsigned edge = position < total - position - 1 ? position : total - position - 1;
+            float envelope = edge < ramp ? (float)edge / ramp : 1.0f;
+            int16_t sample = frequency ? (int16_t)(32767.0f * gain * envelope * sinf(phase)) : 0;
+            samples[2 * i] = sample;
+            samples[2 * i + 1] = sample;
+            phase += step;
+            if (phase >= 6.28318530718f) {
+                phase -= 6.28318530718f;
+            }
+        }
+        gain = target_gain;
+        chime_output_write(samples, frames);
+    }
+}
+
+static void play_quarter(unsigned quarter)
+{
+    unsigned beeps = quarter == 0 ? 2 : 1;
+    printf("Chime :%02u: %u beep(s), %u Hz\n", quarter * 15, beeps, frequencies[quarter]);
+    for (unsigned i = 0; i < beeps; ++i) {
+        if (i) {
+            audio(0, 140);
+        }
+        audio(frequencies[quarter], 200);
+    }
+}
+
+static void play_request(int request)
+{
+    audio(0, 80);
+    chime_output_begin();
+    audio(0, 10);
+    if (request == PREVIEW) {
+        printf("Chime preview: hour, :15, :30, :45\n");
+        for (unsigned quarter = 0; quarter < 4; ++quarter) {
+            if (quarter) {
+                audio(0, 650);
+            }
+            play_quarter(quarter);
+        }
+    } else {
+        play_quarter((unsigned)request);
+    }
+    audio(0, 80);
+    chime_output_end();
+}
+
+void chime_init(void)
+{
+    chime_output_init(play_request);
+    printf("Stereo chimes ready (volume %u%%)\n", chime_get_volume());
+}
+
+void chime_clock_started(unsigned minute, int64_t now_us)
+{
+    chime_schedule_start(&schedule, minute, now_us);
+    const int preview = PREVIEW;
+    chime_output_submit(preview);
+}
+
+void chime_poll(int64_t now_us)
+{
+    int quarter = chime_schedule_poll(&schedule, now_us);
+    if (quarter >= 0) {
+        chime_output_submit(quarter);
+    }
+}

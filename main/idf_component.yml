@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.4.2,<5.5"
+  lvgl/lvgl: "9.2.2"
+  espressif/esp_lcd_ek79007: "1.0.4"
