@@ -56,12 +56,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     int result = smoke_test ? simulator_ui_smoke_test(lv_screen_active()) : 0;
     lv_unlock();
     if (smoke_test) {
-        printf("Simulator UI smoke test: %s\n", result ? "FAIL" : "PASS");
+        printf("Simulator UI smoke test: %s (%d)\n", result ? "FAIL" : "PASS", result);
         return result;
     }
     while (IsWindow(window)) {
         lv_timer_handler();
-        chime_poll(clock_platform_now_us());
+        if (chime_poll(clock_platform_now_us()) == 0) {
+            clock_ui_hour_chime();
+        }
         Sleep(10);
     }
     return 0;

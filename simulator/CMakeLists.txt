@@ -17,11 +17,14 @@ add_subdirectory("${LVGL_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/lvgl")
 target_link_libraries(lvgl PUBLIC user32 gdi32 imm32)
 
 set(CLOCK_DIR "${CMAKE_CURRENT_LIST_DIR}/../main")
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/EmbedGif.cmake")
+clock_embed_gif(KITTY_SOURCE clock_kitty_gif "${CMAKE_CURRENT_LIST_DIR}/../images/kitty1.gif")
 add_executable(eowyn-clock-simulator WIN32
-    main_windows.c clock_platform_windows.c chime_output_windows.c ui_smoke_test.c
-    "${CLOCK_DIR}/clock_ui.c" "${CLOCK_DIR}/clock_model.c"
-    "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_schedule.c")
-target_include_directories(eowyn-clock-simulator PRIVATE "${CLOCK_DIR}")
+    main_windows.c clock_platform_windows.c clock_network_windows.c chime_output_windows.c ui_smoke_test.c
+    "${CLOCK_DIR}/clock_ui.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c"
+    "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_schedule.c"
+    "${CLOCK_DIR}/clock_decoration.c" "${CLOCK_DIR}/clock_color_picker.c" "${KITTY_SOURCE}")
+target_include_directories(eowyn-clock-simulator PRIVATE "${CLOCK_DIR}" "../components/clock_network/include")
 target_link_libraries(eowyn-clock-simulator PRIVATE lvgl winmm)
 if(MINGW)
     target_link_options(eowyn-clock-simulator PRIVATE -municode -static -static-libgcc)
@@ -29,12 +32,17 @@ endif()
 
 enable_testing()
 add_executable(clock-logic-tests
-    "../tests/desktop_test.c" "${CLOCK_DIR}/clock_model.c"
+    "../tests/desktop_test.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c"
     "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_schedule.c")
 target_include_directories(clock-logic-tests PRIVATE "${CLOCK_DIR}")
 if(MINGW)
     target_link_options(clock-logic-tests PRIVATE -static -static-libgcc)
 endif()
 add_test(NAME clock-logic COMMAND clock-logic-tests)
+add_executable(network-protocol-tests "../tests/network_protocol_test.c" "../components/clock_network/network_protocol.c")
+if(MINGW)
+    target_link_options(network-protocol-tests PRIVATE -static -static-libgcc)
+endif()
+add_test(NAME network-protocol COMMAND network-protocol-tests)
 add_test(NAME simulator-ui COMMAND eowyn-clock-simulator --smoke-test)
 set_tests_properties(simulator-ui PROPERTIES TIMEOUT 20)

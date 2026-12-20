@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eowyn Clock Wi-Fi</title>
+<style>
+body{font:18px system-ui,sans-serif;max-width:30rem;margin:2rem auto;padding:0 1rem;color:#15202b;background:#f5f7fa}
+h1{font-size:1.7rem}label{display:block;margin-top:1.1rem}input,select,button{box-sizing:border-box;width:100%;font:inherit;padding:.75rem;margin-top:.4rem;border:1px solid #8795a5;border-radius:.4rem}
+button{background:#1565c0;color:white;border:0}button:disabled{opacity:.5}.note{font-size:.9rem}#status{white-space:pre-wrap;background:white;border-radius:.5rem;padding:1rem}
+</style>
+<h1>Eowyn Clock Wi-Fi</h1><p>Choose a 2.4 GHz network, or enter its name. The clock keeps working during setup.</p>
+<button type="button" id="scan">Scan for networks</button>
+<label>Available networks<select id="networks"><option value="">Choose a network</option></select></label>
+<form id="wifi">
+<label>Network name<input id="ssid" autocomplete="off" required></label>
+<label>Password<input id="password" type="password" autocomplete="off"></label>
+<p class="note">Leave the password empty only for an open network.</p>
+<button id="connect">Connect</button></form>
+<p id="storage" class="note"></p><p id="status" role="status">Loading...</p>
+<p class="note">This setup hotspot closes after 10 minutes, or shortly after a successful connection. Time synchronizes automatically to Eastern Time, including daylight saving time.</p>
+<script>
+'use strict';
+let session=''; let connecting=false;
+const status=document.getElementById('status');
+const networks=document.getElementById('networks');
+const scanButton=document.getElementById('scan');
+async function api(url, body) {
+  const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Clock-Session':session},body:JSON.stringify(body)};
+  const response=await fetch(url,options);
+  if(!response.ok)throw new Error(await response.text());
+  return response;
+}
+async function refreshStatus(){
+  try{
+    const data=await(await api('/api/status')).json();session=data.session;
+    status.textContent=data.message+(data.ip?'\nIP: '+data.ip:'')+(data.time_synced?'\nTime synchronized.':'');
+    document.getElementById('storage').textContent=data.secure_storage?'Wi-Fi credentials will be saved securely after connecting.':'Secure credential storage needs a hardware key. You can connect for this session; credentials will not be saved.';
+  }catch(error){if(connecting)status.textContent='The setup connection closed. Check the clock for connection and time-sync status, or reconnect to setup Wi-Fi to try again.';}
+}
+async function loadNetworks(){
+  try{
+    const data=await(await api('/api/networks')).json();
+    const previous=networks.value;networks.replaceChildren(new Option('Choose a network',''));
+    const seen=new Set();
+    for(const item of data){if(seen.has(item.ssid))continue;seen.add(item.ssid);networks.add(new Option(item.ssid+' ('+item.rssi+' dBm'+(item.open?', open':'')+')',item.ssid));}
+    networks.value=previous;
+  }catch(error){status.textContent='Network scan unavailable. You can still enter the network name.';}
+}
+scanButton.onclick=async()=>{
+  scanButton.disabled=true;
+  try{await api('/api/scan',{});setTimeout(loadNetworks,4000);}
+  catch(error){status.textContent=error.message;}
+  finally{setTimeout(()=>{scanButton.disabled=false;},4500);}
+};
+networks.onchange=()=>{document.getElementById('ssid').value=networks.value;};
+document.getElementById('wifi').onsubmit=async event=>{
+  event.preventDefault();const button=document.getElementById('connect');button.disabled=true;
+  const password=document.getElementById('password');
+  try{const response=await api('/api/connect',{ssid:document.getElementById('ssid').value,password:password.value});connecting=true;status.textContent=await response.text();password.value='';}
+  catch(error){status.textContent=error.message;}
+  finally{setTimeout(()=>{button.disabled=false;},3000);}
+};
+(async()=>{await refreshStatus();scanButton.click();setInterval(refreshStatus,2000);setInterval(loadNetworks,6000);})();
+</script></html>
