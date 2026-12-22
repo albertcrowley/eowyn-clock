@@ -7,6 +7,8 @@
 #include "clock_hour_scene.h"
 #include <stdlib.h>
 
+enum { HOUR_SCENE_CHANCE_PERCENT = 25, PERCENT_TOTAL = 100 };
+
 static lv_obj_t *sprite;
 static lv_obj_t *backdrop;
 static int64_t hide_at_us;
@@ -180,7 +182,7 @@ void clock_decoration_hour(int64_t now_us)
 {
     if (!sprite) return;
     seed_random(now_us);
-    clock_hour_scene_kind_t selected = (unsigned)rand() % 4 == 0
+    clock_hour_scene_kind_t selected = (unsigned)rand() % PERCENT_TOTAL < HOUR_SCENE_CHANCE_PERCENT
                                      ? (clock_hour_scene_kind_t)(CLOCK_HOUR_CAT + (unsigned)rand() % (CLOCK_HOUR_COUNT - CLOCK_HOUR_CAT))
                                      : CLOCK_HOUR_NONE;
     clock_hour_scene_hour(now_us, selected);

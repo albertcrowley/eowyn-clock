@@ -184,10 +184,11 @@ static void test_animations(lv_event_t *event)
 
 static void open_options(lv_event_t *event)
 {
-    (void)event;
     if (!clock_state.is_set || countdown.alarming) {
         return;
     }
+    // Consume the opening press so it cannot reach the controls underneath it.
+    lv_indev_wait_release(lv_event_get_indev(event));
     lv_display_trigger_activity(NULL);
     lv_obj_move_foreground(options);
     lv_obj_remove_flag(options, LV_OBJ_FLAG_HIDDEN);
@@ -252,8 +253,7 @@ static void update_clock(lv_timer_t *timer)
             chime_clock_sync_utc(network.utc_seconds, network.sampled_at_us);
             if (!was_running) {
                 close_options(NULL);
-                // Temporary startup test: always start the cat scene on first sync.
-                clock_hour_scene_hour(monotonic, CLOCK_HOUR_CAT);
+                clock_decoration_show(monotonic);
             }
         }
     }
@@ -282,8 +282,9 @@ static void update_clock(lv_timer_t *timer)
     static int displayed_second = -1;
     static int displayed_remaining = -1;
     clock_time_t now;
-    if (clock_model_read(&clock_state, clock_platform_now_us(), &now)) {
-        clock_hour_scene_poll(monotonic, now.minute, now.second);
+    if (clock_model_read(&clock_state, monotonic, &now)) {
+        unsigned millisecond = (unsigned)((monotonic - clock_state.set_at_us) / 1000 % 1000);
+        clock_hour_scene_poll(monotonic, now.minute, now.second, millisecond);
         lv_obj_remove_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
         if (countdown.running) {
@@ -357,15 +358,12 @@ static void start_clock(lv_event_t *event)
 {
     (void)event;
     int64_t now_us = clock_platform_now_us();
-    bool was_running = clock_state.is_set;
     clock_hour_scene_reset();
     clock_model_set(&clock_state, draft_hour, draft_minute, now_us);
     chime_clock_started(draft_hour, draft_minute, now_us);
     update_clock(NULL);
     close_options(NULL);
-    // Temporary startup test: later manual adjustments retain their normal behavior.
-    if (!was_running) clock_hour_scene_hour(now_us, CLOCK_HOUR_CAT);
-    else clock_decoration_show(now_us);
+    clock_decoration_show(now_us);
 }
 
 static void cancel_settings(lv_event_t *event)

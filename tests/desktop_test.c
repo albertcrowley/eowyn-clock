@@ -138,6 +138,8 @@ int main(void)
 
     chime_init();
     assert(chime_get_volume() == 50);
+    assert(chime_get_sound() == CHIME_SOUND_FAIRY);
+    chime_set_sound(CHIME_SOUND_ORIGINAL);
     chime_set_volume(0);
     chime_clock_started(0, 0, 0);
     assert(captured > 0 && peak() == 0);

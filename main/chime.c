@@ -15,7 +15,7 @@ static chime_mode_t mode = CHIME_MODE_ALWAYS;
 static clock_model_t local_clock;
 static unsigned current_hour;
 static atomic_bool sound_enabled = true;
-static atomic_uint selected_sound = CHIME_SOUND_ORIGINAL;
+static atomic_uint selected_sound = CHIME_SOUND_FAIRY;
 static atomic_bool manual_preview;
 static atomic_uint alarm_generation;
 static atomic_bool alarm_active;

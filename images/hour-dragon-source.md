@@ -1,0 +1,1 @@
+Generated with OpenAI image generation: four pixel-art poses of a small green dragon sleeping, breathing, wrapping a wing, and waking to stretch. Smoke, treasure, sparks, and fire are drawn separately by the clock.

@@ -2,17 +2,22 @@
 #include "clock_hour_cat.h"
 #include "clock_hour_kiki.h"
 #include "clock_hour_broom_girl.h"
+#include "clock_hour_dragon.h"
+#include "clock_hour_pet_cat.h"
 #include "clock_pixel_ui.h"
 
 enum { SCENE_PITCH = 4, CAT_X = 200, YARN_END = 190, YARN_Y = 55, SLEEP_FRAME_MS = 5000 };
 static lv_obj_t *scene;
-static clock_hour_scene_kind_t active, next_scene, preview_kind, next_preview = CLOCK_HOUR_CAT;
+static clock_hour_scene_kind_t active, next_scene, preview_kind;
 static bool finale, preview;
 static int64_t finale_at;
 static int64_t preview_at;
 static unsigned cat_pose, yarn_column;
 static int yarn_x;
 static unsigned flight_pose, flight_x;
+static unsigned dragon_pose, dragon_elapsed, dragon_tick;
+static clock_pet_cat_action_t pet_cat_action;
+static unsigned pet_cat_pose, pet_cat_x;
 
 unsigned clock_hour_scene_yarn_column(unsigned minute, unsigned second)
 {
@@ -49,13 +54,20 @@ static void draw_scene(lv_event_t *event)
     lv_draw_rect_dsc_init(&d);
     d.bg_opa = LV_OPA_COVER;
     clock_hour_scene_kind_t shown = preview ? preview_kind : active;
-    d.bg_color = lv_color_hex(shown == CLOCK_HOUR_CAT ? 0x38566b : 0x688eac);
+    d.bg_color = lv_color_hex(shown == CLOCK_HOUR_CAT ? 0x38566b :
+                              shown == CLOCK_HOUR_DRAGON ? 0x292b43 :
+                              shown == CLOCK_HOUR_PET_CAT ? 0x59615c : 0x688eac);
     lv_draw_rect(layer, &d, &area);
     const uint16_t (*pixels)[56 * 56] = shown == CLOCK_HOUR_CAT ? clock_hour_cat_pixels :
-                                         shown == CLOCK_HOUR_KIKI ? clock_hour_kiki_pixels : clock_hour_broom_girl_pixels;
-    unsigned frame = shown == CLOCK_HOUR_CAT ? cat_pose : flight_pose;
-    int sprite_x = shown == CLOCK_HOUR_CAT ? CAT_X : (int)flight_x;
-    int sprite_y = shown == CLOCK_HOUR_CAT ? (cat_pose < 2 ? 19 : 14) : 6;
+                                         shown == CLOCK_HOUR_KIKI ? clock_hour_kiki_pixels :
+                                         shown == CLOCK_HOUR_DRAGON ? clock_hour_dragon_pixels :
+                                         shown == CLOCK_HOUR_PET_CAT ? clock_hour_pet_cat_pixels[pet_cat_action] : clock_hour_broom_girl_pixels;
+    unsigned frame = shown == CLOCK_HOUR_CAT ? cat_pose : shown == CLOCK_HOUR_DRAGON ? dragon_pose :
+                     shown == CLOCK_HOUR_PET_CAT ? pet_cat_pose : flight_pose;
+    int sprite_x = (shown == CLOCK_HOUR_CAT || shown == CLOCK_HOUR_DRAGON) ? CAT_X :
+                   shown == CLOCK_HOUR_PET_CAT ? (int)pet_cat_x : (int)flight_x;
+    int sprite_y = shown == CLOCK_HOUR_CAT ? (cat_pose < 2 ? 19 : 14) :
+                   shown == CLOCK_HOUR_DRAGON ? 13 : shown == CLOCK_HOUR_PET_CAT ? 13 : 6;
     for (int y = 0; y < 56; ++y) {
         for (int x = 0; x < 56;) {
             unsigned ink = pixels[frame][y * 56 + x];
@@ -77,6 +89,51 @@ static void draw_scene(lv_event_t *event)
             if (ink == 1 && (yarn_column / 2 & 1) && x / 2 == y / 2 && x >= 2 && x < 8) stripe = true;
             d.bg_color = lv_color_hex(stripe ? 0xa64a68 : 0xffa7be);
             draw_color_run(layer, &d, &area, yarn_x + x, yarn_x + x, YARN_Y + y);
+        }
+    }
+    if (shown == CLOCK_HOUR_DRAGON) {
+        // Coins appear steadily throughout the hour, forming a small pile.
+        unsigned coins = dragon_elapsed / 300;
+        if (coins > 12) coins = 12;
+        for (unsigned i = 0; i < coins; ++i) {
+            int x = 177 + (int)(i % 4) * 4 + (int)(i / 4 % 2) * 2;
+            int y = 61 - (int)(i / 4) * 3;
+            d.bg_color = lv_color_hex(i % 3 ? 0xf2bb45 : 0xffe582);
+            draw_color_run(layer, &d, &area, x, x + 2, y);
+            draw_color_run(layer, &d, &area, x, x + 2, y + 1);
+        }
+        if (dragon_elapsed < 900) {
+            // Three drifting smoke curls, timed to the slow breathing cycle.
+            d.bg_color = lv_color_hex(0xadb6be);
+            for (int i = 0; i < 3; ++i) {
+                int x = 217 - i * 3 - (int)(dragon_tick % 2);
+                int y = 57 - i * 3;
+                draw_color_run(layer, &d, &area, x, x + 2, y);
+                draw_color_run(layer, &d, &area, x - 1, x, y - 1);
+            }
+        } else if ((dragon_elapsed >= 1800 && dragon_elapsed < 2700 && dragon_tick % 8 < 2) || dragon_pose == 3) {
+            // A little flame puff while asleep, or a larger sneeze at the hour.
+            d.bg_color = lv_color_hex(0xe85528);
+            draw_color_run(layer, &d, &area, 215, 218, 57);
+            draw_color_run(layer, &d, &area, 213, 219, 58);
+            draw_color_run(layer, &d, &area, 211, 220, 59);
+            draw_color_run(layer, &d, &area, 214, 220, 60);
+            draw_color_run(layer, &d, &area, 217, 219, 61);
+            d.bg_color = lv_color_hex(0xffa52f);
+            draw_color_run(layer, &d, &area, 216, 219, 58);
+            draw_color_run(layer, &d, &area, 214, 220, 59);
+            draw_color_run(layer, &d, &area, 217, 220, 60);
+            d.bg_color = lv_color_hex(0xffe478);
+            draw_color_run(layer, &d, &area, 218, 220, 59);
+        } else if (dragon_elapsed >= 2700 && dragon_tick % 4 < 2) {
+            d.bg_color = lv_color_hex(0xffce5c);
+            draw_color_run(layer, &d, &area, 213, 214, 55);
+            draw_color_run(layer, &d, &area, 209, 209, 51);
+            draw_color_run(layer, &d, &area, 218, 218, 49);
+        }
+        if (dragon_elapsed >= 2700 && dragon_pose != 3 && dragon_tick % 15 < 2) {
+            d.bg_color = lv_color_hex(0xf8efb0);
+            draw_color_run(layer, &d, &area, 224, 225, 56);
         }
     }
     // Draw the fine grid last; sprite runs can then be batched by color.
@@ -108,10 +165,10 @@ bool clock_hour_scene_test_active(void) { return preview; }
 void clock_hour_scene_test(int64_t now_us)
 {
     preview = true;
-    preview_kind = next_preview;
-    next_preview = (clock_hour_scene_kind_t)(next_preview + 1);
-    if (next_preview >= CLOCK_HOUR_COUNT) next_preview = CLOCK_HOUR_CAT;
+    preview_kind = (clock_hour_scene_kind_t)(CLOCK_HOUR_COUNT - 1);
     preview_at = now_us;
+    pet_cat_action = CLOCK_PET_CAT_SIT;
+    pet_cat_pose = pet_cat_x = 0;
     cat_pose = flight_pose = yarn_column = flight_x = 0;
     yarn_x = 0;
     set_visibility();
@@ -120,7 +177,7 @@ void clock_hour_scene_test(int64_t now_us)
 void clock_hour_scene_hour(int64_t now_us, clock_hour_scene_kind_t selected)
 {
     if (selected < CLOCK_HOUR_NONE || selected >= CLOCK_HOUR_COUNT) selected = CLOCK_HOUR_NONE;
-    if (active == CLOCK_HOUR_CAT && !finale) {
+    if ((active == CLOCK_HOUR_CAT || active == CLOCK_HOUR_DRAGON || active == CLOCK_HOUR_PET_CAT) && !finale) {
         finale = true; finale_at = now_us; next_scene = selected;
         if (!preview) { cat_pose = 2; yarn_x = YARN_END; yarn_column = YARN_END; }
     } else {
@@ -130,7 +187,66 @@ void clock_hour_scene_hour(int64_t now_us, clock_hour_scene_kind_t selected)
     set_visibility();
     if (scene) lv_obj_invalidate(scene);
 }
-void clock_hour_scene_poll(int64_t now_us, unsigned minute, unsigned second)
+static void poll_pet_cat(int64_t now_us, int64_t preview_ms, unsigned hour_ms)
+{
+    enum {
+        CAT_STOPS = 12,
+        CAT_LAST_STOP_X = 170,
+        CAT_WALK_MS = 1200,
+        CAT_PREVIEW_STROLL_MS = CLOCK_HOUR_SCENE_TEST_MS - CLOCK_HOUR_SCENE_FINALE_MS
+    };
+    unsigned time_ms = preview ? (unsigned)preview_ms : hour_ms;
+    unsigned stop_ms = preview ? CAT_PREVIEW_STROLL_MS / CAT_STOPS : 5 * 60 * 1000;
+    bool ending = preview ? time_ms >= CAT_PREVIEW_STROLL_MS : finale;
+    unsigned x, pose;
+    clock_pet_cat_action_t action;
+
+    if (ending) {
+        unsigned end_ms = preview ? time_ms - CAT_PREVIEW_STROLL_MS : (unsigned)((now_us - finale_at) / 1000);
+        x = CAT_LAST_STOP_X;
+        if (end_ms < 1000) {
+            action = CLOCK_PET_CAT_STRETCH;
+            pose = end_ms / 500;
+        } else {
+            unsigned exit_ms = end_ms - 1000;
+            x += exit_ms * (256 - CAT_LAST_STOP_X) / (CLOCK_HOUR_SCENE_FINALE_MS - 1000);
+            action = CLOCK_PET_CAT_WALK;
+            pose = (exit_ms / 87) % CLOCK_PET_CAT_WALK_FRAMES;
+        }
+    } else {
+        unsigned stop = time_ms / stop_ms;
+        unsigned at_stop_ms = time_ms % stop_ms;
+        x = stop * CAT_LAST_STOP_X / (CAT_STOPS - 1);
+        if (stop > 0 && at_stop_ms < CAT_WALK_MS) {
+            unsigned previous_x = (stop - 1) * CAT_LAST_STOP_X / (CAT_STOPS - 1);
+            x = previous_x + (x - previous_x) * at_stop_ms / CAT_WALK_MS;
+            action = CLOCK_PET_CAT_WALK;
+            pose = (at_stop_ms / 140) % CLOCK_PET_CAT_WALK_FRAMES;
+        } else {
+            unsigned resting_ms = stop > 0 ? at_stop_ms - CAT_WALK_MS : at_stop_ms;
+            unsigned stretch_at = preview ? 150 : 20000;
+            unsigned stretch_ms = preview ? 600 : 5000;
+            bool stretch_stop = stop == 3 || stop == 7 || stop == 10;
+            if (stretch_stop && resting_ms >= stretch_at && resting_ms < stretch_at + stretch_ms) {
+                action = CLOCK_PET_CAT_STRETCH;
+                pose = (resting_ms - stretch_at) >= stretch_ms / 2;
+            } else {
+                unsigned rest_phase = resting_ms / (preview ? 450 : 30000);
+                action = (rest_phase % 2) ? CLOCK_PET_CAT_GROOM : CLOCK_PET_CAT_SIT;
+                unsigned pose_tick = resting_ms / (preview ? 220 : 700);
+                pose = action == CLOCK_PET_CAT_GROOM ? (pose_tick % 2) : (pose_tick % 8 == 7);
+            }
+        }
+    }
+    if (x != pet_cat_x || action != pet_cat_action || pose != pet_cat_pose) {
+        pet_cat_action = action;
+        pet_cat_x = x;
+        pet_cat_pose = pose;
+        lv_obj_invalidate(scene);
+    }
+}
+
+void clock_hour_scene_poll(int64_t now_us, unsigned minute, unsigned second, unsigned millisecond)
 {
     if ((!active && !preview) || !scene) return;
     if (finale && now_us - finale_at >= (int64_t)CLOCK_HOUR_SCENE_FINALE_MS * 1000) {
@@ -139,13 +255,41 @@ void clock_hour_scene_poll(int64_t now_us, unsigned minute, unsigned second)
         lv_obj_invalidate(scene);
     }
     int64_t preview_ms = preview ? (now_us - preview_at) / 1000 : 0;
-    if (preview && preview_ms >= CLOCK_HOUR_SCENE_TEST_MS) {
-        preview = false;
-        set_visibility();
-        if (!active) return;
-        lv_obj_invalidate(scene);
+    if (preview) {
+        int64_t index = preview_ms / CLOCK_HOUR_SCENE_TEST_MS;
+        if (index >= CLOCK_HOUR_COUNT - CLOCK_HOUR_CAT) {
+            preview = false;
+            set_visibility();
+            if (!active) return;
+            lv_obj_invalidate(scene);
+        } else {
+            clock_hour_scene_kind_t next = (clock_hour_scene_kind_t)(CLOCK_HOUR_COUNT - 1 - index);
+            if (preview_kind != next) {
+                preview_kind = next;
+                lv_obj_invalidate(scene);
+            }
+            preview_ms %= CLOCK_HOUR_SCENE_TEST_MS;
+        }
     }
     clock_hour_scene_kind_t shown = preview ? preview_kind : active;
+    if (shown == CLOCK_HOUR_PET_CAT) {
+        unsigned hour_ms = (minute * 60 + second) * 1000 + millisecond;
+        poll_pet_cat(now_us, preview_ms, hour_ms);
+        return;
+    }
+    if (shown == CLOCK_HOUR_DRAGON) {
+        bool ending = preview ? preview_ms >= CLOCK_HOUR_SCENE_TEST_MS - CLOCK_HOUR_SCENE_FINALE_MS : finale;
+        unsigned elapsed = preview ? (unsigned)(preview_ms * 3600 / (CLOCK_HOUR_SCENE_TEST_MS - CLOCK_HOUR_SCENE_FINALE_MS))
+                                   : minute * 60 + second;
+        if (elapsed > 3599) elapsed = 3599;
+        unsigned tick = (unsigned)((preview ? preview_ms : now_us / 1000) / 1000);
+        unsigned pose = ending ? 3 : (elapsed >= 900 && elapsed < 2700 && tick % 10 >= 5) ? 2 : (tick / 5) % 2;
+        if (pose != dragon_pose || elapsed != dragon_elapsed || tick != dragon_tick) {
+            dragon_pose = pose; dragon_elapsed = elapsed; dragon_tick = tick;
+            lv_obj_invalidate(scene);
+        }
+        return;
+    }
     if (shown != CLOCK_HOUR_CAT) {
         unsigned new_x = preview ? (unsigned)(preview_ms * 200 / CLOCK_HOUR_SCENE_TEST_MS)
                                  : clock_hour_scene_kiki_column(minute, second);
