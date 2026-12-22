@@ -17,22 +17,24 @@ add_subdirectory("${LVGL_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/lvgl")
 target_link_libraries(lvgl PUBLIC user32 gdi32 imm32)
 
 set(CLOCK_DIR "${CMAKE_CURRENT_LIST_DIR}/../main")
-include("${CMAKE_CURRENT_LIST_DIR}/../cmake/EmbedGif.cmake")
-clock_embed_gif(KITTY_SOURCE clock_kitty_gif "${CMAKE_CURRENT_LIST_DIR}/../images/kitty1.gif")
 add_executable(eowyn-clock-simulator WIN32
     main_windows.c clock_platform_windows.c clock_network_windows.c chime_output_windows.c ui_smoke_test.c
-    "${CLOCK_DIR}/clock_ui.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c"
+    "${CLOCK_DIR}/clock_ui.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c" "${CLOCK_DIR}/clock_timer.c"
     "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_schedule.c"
-    "${CLOCK_DIR}/clock_decoration.c" "${CLOCK_DIR}/clock_color_picker.c" "${KITTY_SOURCE}")
+    "${CLOCK_DIR}/clock_decoration.c" "${CLOCK_DIR}/clock_color_picker.c"
+    "${CLOCK_DIR}/clock_pixel_ui.c" "${CLOCK_DIR}/clock_pixel_fonts.c" "${CLOCK_DIR}/clock_kitty_sprite.c" "${CLOCK_DIR}/clock_dance_sprites.c" "${CLOCK_DIR}/clock_reveal.c" "${CLOCK_DIR}/clock_motion.c")
 target_include_directories(eowyn-clock-simulator PRIVATE "${CLOCK_DIR}" "../components/clock_network/include")
 target_link_libraries(eowyn-clock-simulator PRIVATE lvgl winmm)
+if(CLOCK_SIM_OUTPUT_NAME)
+    set_target_properties(eowyn-clock-simulator PROPERTIES OUTPUT_NAME "${CLOCK_SIM_OUTPUT_NAME}")
+endif()
 if(MINGW)
     target_link_options(eowyn-clock-simulator PRIVATE -municode -static -static-libgcc)
 endif()
 
 enable_testing()
 add_executable(clock-logic-tests
-    "../tests/desktop_test.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c"
+    "../tests/desktop_test.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c" "${CLOCK_DIR}/clock_timer.c"
     "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_schedule.c")
 target_include_directories(clock-logic-tests PRIVATE "${CLOCK_DIR}")
 if(MINGW)

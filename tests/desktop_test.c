@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "clock_model.h"
+#include "clock_timer.h"
 #include "chime.h"
 #include "chime_output.h"
 #include "chime_schedule.h"
@@ -71,6 +72,24 @@ static void check_preview_tones(void)
 
 int main(void)
 {
+    clock_timer_t countdown = {0};
+    assert(!clock_timer_start(&countdown, 0, 0));
+    assert(clock_timer_start(&countdown, 61, SECOND));
+    assert(clock_timer_remaining(&countdown, SECOND) == 61);
+    assert(clock_timer_remaining(&countdown, SECOND + 500000) == 61);
+    assert(clock_timer_poll(&countdown, 62 * SECOND - 1) == CLOCK_TIMER_NONE);
+    assert(clock_timer_poll(&countdown, 62 * SECOND) == CLOCK_TIMER_RING);
+    assert(clock_timer_poll(&countdown, 63 * SECOND) == CLOCK_TIMER_NONE);
+    assert(clock_timer_poll(&countdown, 64 * SECOND) == CLOCK_TIMER_RING);
+    assert(clock_timer_poll(&countdown, 119 * SECOND) == CLOCK_TIMER_RING);
+    assert(clock_timer_poll(&countdown, 122 * SECOND) == CLOCK_TIMER_FINISHED);
+    assert(clock_timer_poll(&countdown, 123 * SECOND) == CLOCK_TIMER_NONE);
+    assert(clock_timer_start(&countdown, 1, 0));
+    assert(clock_timer_poll(&countdown, 62 * SECOND) == CLOCK_TIMER_FINISHED);
+    assert(clock_timer_start(&countdown, 1, 0));
+    assert(clock_timer_poll(&countdown, SECOND) == CLOCK_TIMER_RING);
+    clock_timer_stop(&countdown);
+    assert(clock_timer_poll(&countdown, 3 * SECOND) == CLOCK_TIMER_NONE);
     clock_model_t clock = {0};
     clock_time_t now;
     assert(!clock_model_read(&clock, 0, &now));
@@ -207,6 +226,34 @@ int main(void)
     chime_clock_sync_utc(1793512800, 2 * SECOND);
     assert(captured == 0 && chime_poll(2 * SECOND) == -1);
     assert(chime_poll(2 * SECOND + 15 * MINUTE) == 1 && captured > 0);
+    uint32_t hashes[CHIME_SOUND_COUNT] = {0};
+    chime_set_mode(CHIME_MODE_ALWAYS);
+    for (unsigned sound = 0; sound < CHIME_SOUND_COUNT; ++sound) {
+        chime_set_sound((chime_sound_t)sound);
+        assert(chime_get_sound() == (chime_sound_t)sound && *chime_sound_name((chime_sound_t)sound));
+        captured = 0;
+        play(1);
+        assert(captured > 0 && peak() > 1000);
+        uint32_t hash = 2166136261u;
+        for (size_t i = 0; i < captured; ++i) hash = (hash ^ (uint16_t)pcm[i * 2]) * 16777619u;
+        for (unsigned earlier = 0; earlier < sound; ++earlier) assert(hashes[earlier] != hash);
+        hashes[sound] = hash;
+    }
+    chime_set_sound(CHIME_SOUND_CAT);
+    chime_set_mode(CHIME_MODE_OFF);
+    captured = 0;
+    chime_preview_sound();
+    assert(captured > 0 && peak() > 1000);
+    captured = 0;
+    play(1);
+    assert(captured == 0);
+    chime_alarm_start();
+    chime_alarm_ring();
+    assert(captured > 0 && peak() > 1000);
+    chime_alarm_stop();
+    captured = 0;
+    chime_alarm_ring();
+    assert(captured == 0);
     puts("PASS: timekeeping, scheduling, stereo PCM, volume, preview tones, and beep modes including 9 AM/midnight boundaries");
     return 0;
 }

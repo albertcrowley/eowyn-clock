@@ -1,8 +1,9 @@
 #include "clock_color_picker.h"
+#include "clock_pixel_ui.h"
 
 static const uint32_t palette[] = {
-    0x10141c, 0x000000, 0xffffff, 0xff80ab,
-    0x64b5f6, 0x81c784, 0xffd54f, 0xb39ddb,
+    0x000000, 0xffffff, 0xff0000, 0x0000ff,
+    0x00ff00, 0xffff00, 0x00ffff, 0xff00ff,
 };
 
 static uint32_t colors[2];
@@ -71,7 +72,9 @@ lv_obj_t *clock_color_picker_create(lv_obj_t *parent, uint32_t background,
                                 (void *)(uintptr_t)(row * 8 + i));
             lv_obj_t *mark = lv_label_create(swatch);
             lv_label_set_text(mark, LV_SYMBOL_OK);
-            lv_obj_set_style_text_color(mark, i < 2 ? lv_color_white() : lv_color_black(), 0);
+            unsigned luminance = ((palette[i] >> 16) & 255) * 299 +
+                                 ((palette[i] >> 8) & 255) * 587 + (palette[i] & 255) * 114;
+            lv_obj_set_style_text_color(mark, luminance < 100000 ? lv_color_white() : lv_color_black(), 0);
             lv_obj_center(mark);
         }
     }
@@ -80,8 +83,8 @@ lv_obj_t *clock_color_picker_create(lv_obj_t *parent, uint32_t background,
     lv_obj_align(preview, LV_ALIGN_TOP_MID, 0, 285);
     lv_obj_remove_flag(preview, LV_OBJ_FLAG_SCROLLABLE);
     preview_text = lv_label_create(preview);
-    lv_label_set_text(preview_text, "12:34:56 PM");
-    lv_obj_set_style_text_font(preview_text, &lv_font_montserrat_48, 0);
+    lv_label_set_text(preview_text, "12:34 PM");
+    lv_obj_set_style_text_font(preview_text, &clock_pixel_title, 0);
     lv_obj_center(preview_text);
     lv_obj_t *button = lv_button_create(panel);
     lv_obj_set_size(button, 150, 56);

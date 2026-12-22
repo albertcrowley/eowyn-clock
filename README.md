@@ -2,9 +2,17 @@
 
 Target: Elecrow CrowPanel Advance 10.1-inch **hardware V1.3**, ESP32-P4, 1024 x 600 touch display.
 
-A standalone digital clock built with ESP-IDF and LVGL. It shows a large 12-hour clock with seconds and AM/PM, with touchscreen controls to set the hours and minutes. On startup, choose the local time and tap **Start**, or configure Wi-Fi for automatic time. While the clock runs, its controls are hidden. Touch anywhere to open **Options**, which contains **Set time**, **Set colors**, **Wi-Fi**, the volume slider, the beep schedule, and **Done**. Tap **Done**, or leave the screen untouched for 30 seconds, to return to the clock. The inactivity timeout also closes open settings dialogs and discards unsubmitted time edits. **Cancel** returns from time setting to Options without changing the running clock. The initial time-setting dialog stays open until the clock starts manually or receives network time.
+A standalone digital clock built with ESP-IDF and LVGL. It shows a large 12-hour clock showing hours, minutes, and AM/PM, with touchscreen controls to set the hours and minutes. On startup, choose the local time and tap **Start**, or configure Wi-Fi for automatic time. While the clock runs, its controls are hidden. Touch anywhere to open **Options**, which contains **Set time**, **Set timer**, **Set colors**, **Sounds**, **Wi-Fi**, the volume slider, the beep schedule, and **Done**. Tap **Done**, or leave the screen untouched for 30 seconds, to return to the clock. The inactivity timeout also closes open settings dialogs and discards unsubmitted time edits. **Cancel** returns from time setting to Options without changing the running clock. The initial time-setting dialog stays open until the clock starts manually or receives network time.
+
+The pixel UI uses large square-cell digits over a subtle grid, with smaller pixel lettering for controls. Its generated fonts are committed in `main/clock_pixel_fonts.c`; regenerate them with `scripts/generate-pixel-fonts.py` after editing the glyph definitions.
 
 Time starts at zero seconds when you tap **Start**. Wi-Fi can also set the time and date automatically using NTP, with Eastern Time and daylight-saving adjustments. After synchronization, the processor's monotonic timer keeps the clock running through network outages. Without Wi-Fi, manual time setting still works; set it again after power-off. There is no battery-backed timekeeping.
+
+## Countdown timer
+
+Open **Set timer** in Options and use the + and - buttons above and below each digit to set a duration from 00:01 to 99:59. **Start timer** starts the countdown and returns to the clock, where the large display shows the remaining minutes and seconds in place of the time. AM/PM is hidden while counting down; the regular clock returns when the timer expires or is cleared. The remaining time also appears in Options. Open Set timer again to adjust it, or select **Clear timer** to cancel. Back discards unsubmitted edits. The timer uses monotonic time, so Wi-Fi time corrections do not change its duration.
+
+When the timer expires, the selected sound plays every two seconds for one minute, and a **Stop** button appears. Stop ends the alarm immediately. Timer alarms use the volume slider, including silence at 0%, and sound regardless of the scheduled beep setting. Restarting the device clears the timer.
 
 ## Wi-Fi and automatic time
 
@@ -16,7 +24,9 @@ Credentials are saved only after a successful connection, in an encrypted P4 NVS
 
 NTP uses three public servers and applies `EST5EDT,M3.2.0/2,M11.1.0/2`. The date appears below AM/PM after synchronization. Automatic corrections do not play startup previews or catch up missed chimes. Manual **Start** still previews the tones when the current beep mode allows it; the next NTP update may correct a manually set time. Networking, scanning, HTTP/DNS, and flash writes run outside the LVGL thread. The Windows simulator stays offline and tests time synchronization using injected UTC samples.
 
-Chimes play through both speaker channels:
+**Sounds** is available on the initial time-setting screen and in Options. Choose Original, Classic chimes, Arcade, Music box, Birdsong, Cat chat, Gentle digital, Fairy bells, or Retro game with Previous/Next, and use Preview to hear the hour and three quarter-hour sounds. These are synthesized sounds. Preview respects volume (including 0%) but is available even when scheduled beeps are off or outside quiet hours. The choice takes effect immediately and resets to Original after restart; select a set on the startup screen. Scheduled playback still follows the beep schedule. All sets use two sounds on the hour and one distinct sound at each quarter.
+
+The original chimes play through both speaker channels:
 
 | Time | Sound |
 | --- | --- |
@@ -31,13 +41,13 @@ The **Beeps** selector in Options has three settings: **Off**, **9 AM - midnight
 
 The volume slider in Options controls both channels from 0% (silent) to 100% (full-scale audio amplitude). It starts at 50% after each restart and applies to the preview and scheduled chimes. Changes apply immediately, including during playback, and remain in effect when Options closes. The setting is not saved across restarts.
 
-**Set colors** in Options offers eight swatches each for the clock background and text, with checkmarks for the current choices and a live preview. Changes apply immediately to the clock's digits and AM/PM label. **Back** returns to Options; the same 30-second inactivity timeout returns to the clock and keeps color changes. The controls retain their own readable colors regardless of the clock colors. Colors reset to the dark background and white text on restart. The palette UI is isolated in `main/clock_color_picker.c` so a different picker can replace it later.
+**Set colors** in Options offers eight swatches each for the clock background and text, with checkmarks for the current choices and a live preview. Changes apply immediately to the clock's digits and AM/PM label. **Back** returns to Options; the same 30-second inactivity timeout returns to the clock and keeps color changes. The controls retain their own readable colors regardless of the clock colors. The arcade palette contains black, white, red, blue, green, yellow, cyan, and magenta. Colors reset to a black background and yellow text on restart. The palette UI is isolated in `main/clock_color_picker.c` so a different picker can replace it later.
 
-The animated `images/kitty1.gif` decoration appears for 10 seconds when you press **Start** and on each hourly chime, including when the volume is zero. It loops in a reserved upper-right corner, scaled to fit 150 x 150 pixels, above the time display. The decoder pauses when the decoration disappears. Quarter-hour chimes do not show the decoration.
+On the `pixel-ui` branch, hours and minutes occupy the top of the screen. AM/PM and the synchronized date sit beneath the digits. A randomly selected four-frame character dance loops below them for 10 seconds on startup and each hour, including when beeps are disabled or volume is zero. In Options, **Test animations** returns to the clock and plays all seventeen characters in reverse order, newest first, for five seconds each. Scheduled animations do not interrupt the test. Each character has a contrasting background, revealed below the clock using an upward slide, a 2-by-2 checkerboard sweep, a wave, or staggered rows that begin at the bottom and travel left to right. Modes are shuffled in groups of four so each appears once per group. The reveal takes 1.2 seconds and is included in each five-second test slot. Characters begin at a random horizontal grid position, then randomly stay still or move at a slow or fast pace. They choose a direction with room and turn at the screen edge if needed. Quarter-hour chimes do not show the sprite.
 
-The decoration's frame is 10% of the displayed image's longer side (15 pixels for the current GIF). Its inner color averages 20 samples around the first frame's perimeter, accounting for transparency, and fades linearly to the current clock background at the outer edge. Changing the clock background updates the fade automatically. The frame stays clear of the time display.
+Each sprite uses four 28 x 28 transparent frames, advancing every 220 ms (an 880 ms loop). The poses alternate lifted and lowered heads with raised, extended, and lowered paws. Each source pixel is one 7 x 7 lit cell on the existing 9-pixel grid, for a 252 x 252 image. Each pose shares a fixed canvas and foot baseline, preserving grid alignment while the head and arms move. Transparent cells reveal the selected background grid; there is no surrounding frame. Drawing and animation use the normal LVGL refresh without a GIF decoder or decoded frame cache. The original GIF files and embedding helper remain available for later experiments, but are not included in this branch's application binary.
 
-Both builds embed the original GIF automatically through `cmake/EmbedGif.cmake`; no image conversion tool, SD card, or runtime file copy is needed. Replacing the GIF and rebuilding regenerates its embedded data. GIF support and the cached decoder are enabled in both targets. The cached decoder avoids the default LVGL 9.2.2 decoder's [known boundary-check bug](https://github.com/lvgl/lvgl/pull/7675), without patching the dependency or changing the GIF. An older local `sdkconfig` must enable both `CONFIG_LV_USE_GIF=y` and `CONFIG_LV_GIF_CACHE_DECODE_DATA=y` before building the panel firmware.
+The generated dance sheet is `images/kitty-dance-source.png` (four equal quadrants in reading order); the original single pose remains in `images/kitty-pixel-source.png`. Run `powershell -ExecutionPolicy Bypass -File scripts/convert-kitty-sprite.ps1` to regenerate the committed palette data in `main/clock_kitty_sprite.c`. The additional sheets are converted with `scripts/convert-dance-sprites.ps1` to RGB565 frames in `main/clock_dance_sprites.c`; black pixels are lifted to dark gray for visibility. Normal builds need neither the image generator nor the converters. See `images/kitty-dance-source.md` for generation details.
 
 ## Windows simulator
 
@@ -55,7 +65,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\simulator.ps1 -Act
 
 VS Code also has **Simulator: Run**, **Simulator: Build**, and **Simulator: Test** tasks. Close the simulator window before rebuilding after code changes. The executable is `simulator/build/eowyn-clock-simulator.exe`; it can also be launched directly after a successful build. Logs are saved beside it as `simulator.log` and `simulator-smoke.log`.
 
-Desktop tests check all 60 starting minutes, rollover and rescheduling, duplicate suppression, stereo PCM output, silence at 0%, volume scaling, preview tones, beep modes, date rollover, Eastern DST transitions, and corrections without preview playback. UI tests cover controls, inactivity timeouts, color selection, Wi-Fi/reset dialogs, and injected time synchronization. Decoration checks cover GIF loading and frame changes, automatic hiding, the rendered gradient frame, and separation from the time label. Protocol tests cover credential length rules and malformed DNS datagrams. These tests do not replace phone provisioning, actual NTP connectivity, or encrypted-storage reboot checks on the panel.
+Desktop tests check all 60 starting minutes, rollover and rescheduling, duplicate suppression, stereo PCM output, silence at 0%, volume scaling, preview tones, beep modes, date rollover, Eastern DST transitions, and corrections without preview playback. UI tests cover controls, inactivity timeouts, color selection, Wi-Fi/reset dialogs, and injected time synchronization. Decoration checks cover rendered sprite movement, automatic hiding, grid alignment on black and blue backgrounds, and separation from the time label. Protocol tests cover credential length rules and malformed DNS datagrams. These tests do not replace phone provisioning, actual NTP connectivity, or encrypted-storage reboot checks on the panel.
 
 ## Build and flash the panel
 
@@ -101,7 +111,7 @@ idf.py -p COM5 flash monitor
 - `main/clock_model.c`: time-of-day calculation using elapsed microseconds.
 - `main/clock_ui.c`: LVGL clock labels and time-setting controls. Add graphical elements here.
 - `main/clock_decoration.c`: timed corner decorations using LVGL's GIF decoder.
-- `images/kitty1.gif`: the embedded sample animation.
+- `images/kitty-dance-source.png`: generated four-pose sprite sheet; `main/clock_kitty_sprite.c` contains its runtime palette data.
 - `main/chime.c`: shared stereo tone generation, volume control, and the preview sequence.
 - `main/chime_output_esp32.c`: the panel's I2S output, amplifier, and audio worker task.
 - `main/chime_schedule.c`: quarter-hour deadlines, independent of audio playback.
