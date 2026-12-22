@@ -18,8 +18,8 @@ Subjects:
 - Snoopy joyfully performing his iconic upright walking dance, nose up, alternating feet and swinging arms.
 - Woodstock the small yellow Peanuts bird flying, wings flapping in distinct poses.
 - Kiki from Kiki's Delivery Service, young witch in navy dress and large red bow, flying sideways on her broom.
-- Jiji the black cat from Kiki's Delivery Service, arching and stretching playfully.
-- Calcifer the orange and yellow fire demon from Howl's Moving Castle happily flickering and dancing.
+- Jiji sits with gentle head tilts and ear movements in `jiji-dance-seated.png`, generated from the original Jiji sheet as a reference.
+- Calcifer the orange and yellow fire demon as a crackling campfire with jiggling bobbly eyes atop two crossed logs.
 - Two Ghibli soot sprites with big white eyes and little limbs dancing together.
 - Totoro the large grey forest spirit holding a leaf umbrella and gently dancing.
 - Green Yoshi dancing with articulated arm swings, head bobs, and alternating kicks.

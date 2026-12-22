@@ -27,3 +27,9 @@ bool clock_platform_save_preferences(const clock_preferences_t *preferences)
     preferences_saved = true;
     return true;
 }
+
+// The simulator has no physical backlight.
+void clock_platform_set_brightness(unsigned percent)
+{
+    (void)percent;
+}

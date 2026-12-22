@@ -18,6 +18,7 @@ static clock_model_t clock_state;
 static lv_obj_t *time_label;
 static lv_obj_t *period_label;
 static lv_obj_t *date_label;
+static lv_obj_t *seconds_label;
 static lv_obj_t *dialog;
 static lv_obj_t *draft_label;
 static lv_obj_t *cancel_button;
@@ -30,8 +31,11 @@ static lv_obj_t *startup_wifi_button;
 static lv_obj_t *sounds_dialog;
 static lv_obj_t *sound_name_label;
 static lv_obj_t *volume_label;
+static lv_obj_t *brightness_label;
 static lv_obj_t *timer_dialog, *timer_status, *timer_stop_panel;
 static lv_obj_t *timer_button_label;
+static lv_obj_t *date_toggle_label;
+static lv_obj_t *seconds_toggle_label;
 static lv_obj_t *timer_digits[4];
 static unsigned timer_draft[4];
 static clock_timer_t countdown;
@@ -62,6 +66,9 @@ static void load_preferences(void)
         .volume = chime_get_volume(),
         .beep_mode = chime_get_mode(),
         .sound = chime_get_sound(),
+        .show_date = 1,
+        .show_seconds = 0,
+        .brightness = 100,
     };
     clock_preferences_t saved;
     if (clock_platform_load_preferences(&saved)) {
@@ -70,10 +77,14 @@ static void load_preferences(void)
         if (saved.volume <= 100) preferences.volume = saved.volume;
         if (saved.beep_mode <= CHIME_MODE_ALWAYS) preferences.beep_mode = saved.beep_mode;
         if (saved.sound < CHIME_SOUND_COUNT) preferences.sound = saved.sound;
+        if (saved.show_date <= 1) preferences.show_date = saved.show_date;
+        if (saved.show_seconds <= 1) preferences.show_seconds = saved.show_seconds;
+        if (saved.brightness >= 5 && saved.brightness <= 100) preferences.brightness = saved.brightness;
     }
     chime_set_volume(preferences.volume);
     chime_set_mode((chime_mode_t)preferences.beep_mode);
     chime_set_sound((chime_sound_t)preferences.sound);
+    clock_platform_set_brightness(preferences.brightness);
     committed_preferences = preferences;
 }
 
@@ -114,6 +125,7 @@ static void colors_changed(uint32_t background, uint32_t text)
     lv_obj_set_style_text_color(time_label, lv_color_hex(text), 0);
     lv_obj_set_style_text_color(period_label, lv_color_hex(text), 0);
     lv_obj_set_style_text_color(date_label, lv_color_hex(text), 0);
+    lv_obj_set_style_text_color(seconds_label, lv_color_hex(text), 0);
 }
 
 static void open_colors(lv_event_t *event)
@@ -228,6 +240,57 @@ static void test_animations(lv_event_t *event)
     clock_decoration_test(clock_platform_now_us());
 }
 
+static void test_characters(lv_event_t *event)
+{
+    (void)event;
+    close_options(NULL);
+    clock_decoration_test_chars(clock_platform_now_us());
+}
+
+static void update_date_visibility(void)
+{
+    if (date_toggle_label) {
+        lv_label_set_text(date_toggle_label, preferences.show_date ? "Date: On" : "Date: Off");
+    }
+    if (!date_label) return;
+    if (clock_state.is_set && preferences.show_date) {
+        lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void toggle_date(lv_event_t *event)
+{
+    (void)event;
+    preferences.show_date = preferences.show_date ? 0 : 1;
+    preferences_changed();
+    update_date_visibility();
+    lv_display_trigger_activity(NULL);
+}
+
+static void update_seconds_visibility(void)
+{
+    if (seconds_toggle_label) {
+        lv_label_set_text(seconds_toggle_label, preferences.show_seconds ? "Seconds: On" : "Seconds: Off");
+    }
+    if (!seconds_label) return;
+    if (clock_state.is_set && !countdown.running && preferences.show_seconds) {
+        lv_obj_remove_flag(seconds_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(seconds_label, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void toggle_seconds(lv_event_t *event)
+{
+    (void)event;
+    preferences.show_seconds = preferences.show_seconds ? 0 : 1;
+    preferences_changed();
+    update_seconds_visibility();
+    lv_display_trigger_activity(NULL);
+}
+
 static void open_options(lv_event_t *event)
 {
     if (!clock_state.is_set || countdown.alarming) {
@@ -247,6 +310,15 @@ static void volume_changed(lv_event_t *event)
     preferences.volume = volume;
     preferences_changed();
     lv_label_set_text_fmt(volume_label, "Volume: %u%%", volume);
+}
+
+static void brightness_changed(lv_event_t *event)
+{
+    unsigned brightness = (unsigned)lv_slider_get_value(lv_event_get_target(event));
+    preferences.brightness = brightness;
+    clock_platform_set_brightness(brightness);
+    preferences_changed();
+    lv_label_set_text_fmt(brightness_label, "Brightness: %u%%", brightness);
 }
 
 static void beep_mode_changed(lv_event_t *event)
@@ -338,13 +410,15 @@ static void update_clock(lv_timer_t *timer)
         unsigned millisecond = (unsigned)((monotonic - clock_state.set_at_us) / 1000 % 1000);
         clock_hour_scene_poll(monotonic, now.minute, now.second, millisecond);
         lv_obj_remove_flag(time_label, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+        if (preferences.show_date) lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);
         if (countdown.running) {
             char date[16];
             if (now.date_valid) snprintf(date, sizeof(date), "%04u-%02u-%02u", now.year, now.month, now.day);
             else date[0] = '\0';
             if (strcmp(lv_label_get_text(date_label), date) != 0) lv_label_set_text(date_label, date);
             lv_obj_add_flag(period_label, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(seconds_label, LV_OBJ_FLAG_HIDDEN);
             if (displayed_remaining != (int)remaining) {
                 lv_label_set_text_fmt(time_label, "%02u:%02u", remaining / 60, remaining % 60);
                 displayed_remaining = (int)remaining;
@@ -354,6 +428,8 @@ static void update_clock(lv_timer_t *timer)
         }
         displayed_remaining = -1;
         lv_obj_remove_flag(period_label, LV_OBJ_FLAG_HIDDEN);
+        if (preferences.show_seconds) lv_obj_remove_flag(seconds_label, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(seconds_label, LV_OBJ_FLAG_HIDDEN);
         int second = now.hour * 3600 + now.minute * 60 + now.second;
         if (second == displayed_second && !corrected) {
             return;
@@ -362,6 +438,7 @@ static void update_clock(lv_timer_t *timer)
         lv_label_set_text_fmt(time_label, "%02u:%02u",
                               now.hour % 12 ? now.hour % 12 : 12, now.minute);
         lv_label_set_text(period_label, now.hour < 12 ? "AM" : "PM");
+        lv_label_set_text_fmt(seconds_label, ":%02u", now.second);
         if (now.date_valid) {
             lv_label_set_text_fmt(date_label, "%04u-%02u-%02u", now.year, now.month, now.day);
         } else lv_label_set_text(date_label, "");
@@ -466,6 +543,11 @@ void clock_ui_create(void)
     lv_obj_set_style_text_color(date_label, lv_color_hex(preferences.text), 0);
     lv_obj_align(date_label, LV_ALIGN_TOP_LEFT, 63, 288);
     lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+    seconds_label = lv_label_create(screen);
+    lv_label_set_text(seconds_label, "");
+    lv_obj_set_style_text_color(seconds_label, lv_color_hex(preferences.text), 0);
+    lv_obj_align(seconds_label, LV_ALIGN_TOP_MID, 0, 288);
+    lv_obj_add_flag(seconds_label, LV_OBJ_FLAG_HIDDEN);
     clock_decoration_create(screen);
 
     options = lv_obj_create(screen);
@@ -494,14 +576,24 @@ void clock_ui_create(void)
 
     volume_label = lv_label_create(options);
     lv_label_set_text_fmt(volume_label, "Volume: %u%%", chime_get_volume());
-    lv_obj_align(volume_label, LV_ALIGN_CENTER, 0, -65);
+    lv_obj_align(volume_label, LV_ALIGN_CENTER, -220, -65);
     lv_obj_t *volume_slider = lv_slider_create(options);
     lv_slider_set_range(volume_slider, 0, 100);
     lv_slider_set_value(volume_slider, (int32_t)chime_get_volume(), LV_ANIM_OFF);
-    lv_obj_set_size(volume_slider, 420, 18);
-    lv_obj_align(volume_slider, LV_ALIGN_CENTER, 0, -10);
+    lv_obj_set_size(volume_slider, 310, 18);
+    lv_obj_align(volume_slider, LV_ALIGN_CENTER, -220, -10);
     lv_obj_set_ext_click_area(volume_slider, 16);
     lv_obj_add_event_cb(volume_slider, volume_changed, LV_EVENT_VALUE_CHANGED, NULL);
+    brightness_label = lv_label_create(options);
+    lv_label_set_text_fmt(brightness_label, "Brightness: %u%%", (unsigned)preferences.brightness);
+    lv_obj_align(brightness_label, LV_ALIGN_CENTER, 220, -65);
+    lv_obj_t *brightness_slider = lv_slider_create(options);
+    lv_slider_set_range(brightness_slider, 5, 100);
+    lv_slider_set_value(brightness_slider, (int32_t)preferences.brightness, LV_ANIM_OFF);
+    lv_obj_set_size(brightness_slider, 310, 18);
+    lv_obj_align(brightness_slider, LV_ALIGN_CENTER, 220, -10);
+    lv_obj_set_ext_click_area(brightness_slider, 16);
+    lv_obj_add_event_cb(brightness_slider, brightness_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_t *beeps_label = lv_label_create(options);
     lv_label_set_text(beeps_label, "Beeps");
     lv_obj_align(beeps_label, LV_ALIGN_CENTER, 0, 45);
@@ -516,9 +608,18 @@ void clock_ui_create(void)
     lv_obj_set_style_pad_column(beep_selector, 6, 0);
     lv_obj_align(beep_selector, LV_ALIGN_CENTER, 0, 110);
     lv_obj_add_event_cb(beep_selector, beep_mode_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_t *test_button = button(options, "Test animations", -140, 220, test_animations, 0);
-    lv_obj_set_width(test_button, 270);
-    button(options, "Done", 140, 220, close_options, 0);
+    lv_obj_t *date_button = button(options, preferences.show_date ? "Date: On" : "Date: Off", -402, 220, toggle_date, 0);
+    lv_obj_set_width(date_button, 170);
+    date_toggle_label = lv_obj_get_child(date_button, 0);
+    lv_obj_t *seconds_button = button(options, preferences.show_seconds ? "Seconds: On" : "Seconds: Off", -197, 220, toggle_seconds, 0);
+    lv_obj_set_width(seconds_button, 210);
+    seconds_toggle_label = lv_obj_get_child(seconds_button, 0);
+    lv_obj_t *test_button = button(options, "Test animations", 48, 220, test_animations, 0);
+    lv_obj_set_width(test_button, 250);
+    lv_obj_t *test_char_button = button(options, "Test char", 273, 220, test_characters, 0);
+    lv_obj_set_width(test_char_button, 170);
+    lv_obj_t *done_button = button(options, "Done", 430, 220, close_options, 0);
+    lv_obj_set_width(done_button, 115);
 
     dialog = lv_obj_create(screen);
     lv_obj_set_size(dialog, 760, 380);

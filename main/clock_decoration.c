@@ -7,7 +7,7 @@
 #include "clock_hour_scene.h"
 #include <stdlib.h>
 
-enum { HOUR_SCENE_CHANCE_PERCENT = 25, PERCENT_TOTAL = 100 };
+enum { HOUR_SCENE_CHANCE_PERCENT = 25, PERCENT_TOTAL = 100, SCENE_PITCH = 4, SPRITE_TOP_CELL = 6 };
 
 static lv_obj_t *sprite;
 static lv_obj_t *backdrop;
@@ -20,6 +20,7 @@ static unsigned transition_bag[CLOCK_REVEAL_COUNT];
 static uint16_t row_delays[CLOCK_REVEAL_ROWS];
 static unsigned transitions_left;
 static bool random_seeded;
+static bool char_test;
 static clock_motion_t motion;
 
 static void choose_motion(unsigned duration_ms)
@@ -32,7 +33,7 @@ static void choose_motion(unsigned duration_ms)
     unsigned right = CLOCK_MOTION_MAX_CELL - motion.start_cell;
     if (left >= distance && right >= distance) motion.direction = (rand() & 1) ? 1 : -1;
     else motion.direction = right >= left ? 1 : -1;
-    lv_obj_set_x(sprite, motion.start_cell * CLOCK_PIXEL_PITCH);
+    lv_obj_set_x(sprite, motion.start_cell * SCENE_PITCH);
 }
 
 static void seed_random(int64_t now_us)
@@ -82,63 +83,88 @@ const clock_dance_style_t clock_dance_styles[CLOCK_DANCE_COUNT] = {
     {"Totoro", 0x6b9b83}, {"Yoshi", 0x5c82b0},
 };
 
+static void draw_color_run(lv_layer_t *layer, lv_draw_rect_dsc_t *cell,
+                           const lv_area_t *bounds, int x1, int x2, int y)
+{
+    lv_area_t run = {bounds->x1 + x1 * SCENE_PITCH, bounds->y1 + y * SCENE_PITCH,
+                     bounds->x1 + (x2 + 1) * SCENE_PITCH - 1,
+                     bounds->y1 + (y + 1) * SCENE_PITCH - 1};
+    lv_draw_rect(layer, cell, &run);
+}
+
 static void draw_backdrop(lv_event_t *event)
 {
+    lv_obj_t *target = lv_event_get_target(event);
     lv_area_t bounds;
-    lv_obj_get_coords(lv_event_get_target(event), &bounds);
+    lv_obj_get_coords(target, &bounds);
+    lv_layer_t *layer = lv_event_get_layer(event);
     lv_draw_rect_dsc_t cell;
     lv_draw_rect_dsc_init(&cell);
     cell.bg_opa = LV_OPA_COVER;
     cell.bg_color = lv_color_hex(clock_dance_styles[character].background);
     if (progress >= CLOCK_REVEAL_MS) {
-        lv_draw_rect(lv_event_get_layer(event), &cell, &bounds);
-        cell.bg_color = lv_obj_get_style_bg_color(lv_obj_get_parent(lv_event_get_target(event)), 0);
-        for (int x = 7; x < 1024; x += CLOCK_PIXEL_PITCH) {
-            lv_area_t gap = {bounds.x1 + x, bounds.y1, bounds.x1 + x + 1, bounds.y2};
-            lv_draw_rect(lv_event_get_layer(event), &cell, &gap);
+        lv_draw_rect(layer, &cell, &bounds);
+    } else {
+        for (int y = 0; y < CLOCK_REVEAL_ROWS; ++y) {
+            for (int x = 0; x < CLOCK_REVEAL_COLUMNS;) {
+                if (!clock_reveal_cell(transition, progress, x, y, row_delays)) { ++x; continue; }
+                int end = x;
+                while (end + 1 < CLOCK_REVEAL_COLUMNS &&
+                       clock_reveal_cell(transition, progress, end + 1, y, row_delays)) ++end;
+                draw_color_run(layer, &cell, &bounds, x, end, y);
+                x = end + 1;
+            }
         }
-        for (int y = 7; y < 276; y += CLOCK_PIXEL_PITCH) {
-            lv_area_t gap = {bounds.x1, bounds.y1 + y, bounds.x2, bounds.y1 + y + 1};
-            lv_draw_rect(lv_event_get_layer(event), &cell, &gap);
-        }
-        return;
     }
-    for (int y = 0; y < CLOCK_REVEAL_ROWS; ++y) {
-        for (int x = 0; x < CLOCK_REVEAL_COLUMNS; ++x) {
-            if (!clock_reveal_cell(transition, progress, x, y, row_delays)) continue;
-            lv_area_t pixel = {bounds.x1 + x * CLOCK_PIXEL_PITCH, bounds.y1 + y * CLOCK_PIXEL_PITCH,
-                               bounds.x1 + x * CLOCK_PIXEL_PITCH + CLOCK_PIXEL_CELL - 1,
-                               bounds.y1 + y * CLOCK_PIXEL_PITCH + CLOCK_PIXEL_CELL - 1};
-            lv_draw_rect(lv_event_get_layer(event), &cell, &pixel);
-        }
+    cell.bg_color = lv_obj_get_style_bg_color(lv_obj_get_parent(target), 0);
+    for (int x = SCENE_PITCH - 1; x < 1024; x += SCENE_PITCH) {
+        lv_area_t gap = {bounds.x1 + x, bounds.y1, bounds.x1 + x, bounds.y2};
+        lv_draw_rect(layer, &cell, &gap);
+    }
+    for (int y = SCENE_PITCH - 1; y < 276; y += SCENE_PITCH) {
+        lv_area_t gap = {bounds.x1, bounds.y1 + y, bounds.x2, bounds.y1 + y};
+        lv_draw_rect(layer, &cell, &gap);
     }
 }
 
 static void draw_sprite(lv_event_t *event)
 {
+    lv_obj_t *target = lv_event_get_target(event);
     lv_area_t bounds;
-    lv_obj_get_coords(lv_event_get_target(event), &bounds);
+    lv_obj_get_coords(target, &bounds);
+    lv_layer_t *layer = lv_event_get_layer(event);
     lv_draw_rect_dsc_t cell;
     lv_draw_rect_dsc_init(&cell);
     cell.bg_opa = LV_OPA_COVER;
     // Each pose shares a fixed canvas; articulated motion is in the sprite data.
     for (unsigned y = 0; y < CLOCK_KITTY_HEIGHT; ++y) {
-        for (unsigned x = 0; x < CLOCK_KITTY_WIDTH; ++x) {
+        for (unsigned x = 0; x < CLOCK_KITTY_WIDTH;) {
             unsigned index = y * CLOCK_KITTY_WIDTH + x;
             unsigned ink = character ? clock_dance_pixels[character - 1][pose][index] : clock_kitty_pixels[pose][index];
-            if (!ink) continue;
+            if (!ink) { ++x; continue; }
+            unsigned end = x;
+            while (end + 1 < CLOCK_KITTY_WIDTH) {
+                unsigned next_ink = character ? clock_dance_pixels[character - 1][pose][y * CLOCK_KITTY_WIDTH + end + 1]
+                                              : clock_kitty_pixels[pose][y * CLOCK_KITTY_WIDTH + end + 1];
+                if (next_ink != ink) break;
+                ++end;
+            }
             if (character) {
                 unsigned r = (ink >> 11) & 31, g = (ink >> 5) & 63, b = ink & 31;
                 cell.bg_color = lv_color_make((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2));
             } else cell.bg_color = lv_color_hex(clock_kitty_palette[ink]);
-            lv_area_t pixel = {
-                .x1 = bounds.x1 + x * CLOCK_PIXEL_PITCH,
-                .y1 = bounds.y1 + (y + 1) * CLOCK_PIXEL_PITCH,
-            };
-            pixel.x2 = pixel.x1 + CLOCK_PIXEL_CELL - 1;
-            pixel.y2 = pixel.y1 + CLOCK_PIXEL_CELL - 1;
-            lv_draw_rect(lv_event_get_layer(event), &cell, &pixel);
+            draw_color_run(layer, &cell, &bounds, (int)x, (int)end, (int)y);
+            x = end + 1;
         }
+    }
+    cell.bg_color = lv_obj_get_style_bg_color(lv_obj_get_parent(target), 0);
+    for (int x = SCENE_PITCH - 1; x < CLOCK_KITTY_WIDTH * SCENE_PITCH; x += SCENE_PITCH) {
+        lv_area_t gap = {bounds.x1 + x, bounds.y1, bounds.x1 + x, bounds.y2};
+        lv_draw_rect(layer, &cell, &gap);
+    }
+    for (int y = SCENE_PITCH - 1; y < CLOCK_KITTY_HEIGHT * SCENE_PITCH; y += SCENE_PITCH) {
+        lv_area_t gap = {bounds.x1, bounds.y1 + y, bounds.x2, bounds.y1 + y};
+        lv_draw_rect(layer, &cell, &gap);
     }
 }
 
@@ -153,9 +179,9 @@ void clock_decoration_create(lv_obj_t *screen)
     lv_obj_add_event_cb(backdrop, draw_backdrop, LV_EVENT_DRAW_MAIN, NULL);
     sprite = lv_obj_create(screen);
     lv_obj_remove_style_all(sprite);
-    lv_obj_set_size(sprite, CLOCK_KITTY_WIDTH * CLOCK_PIXEL_PITCH,
-                    (CLOCK_KITTY_HEIGHT + 1) * CLOCK_PIXEL_PITCH);
-    lv_obj_set_pos(sprite, 378, 324);
+    lv_obj_set_size(sprite, CLOCK_KITTY_WIDTH * SCENE_PITCH,
+                    CLOCK_KITTY_HEIGHT * SCENE_PITCH);
+    lv_obj_set_pos(sprite, 400, 324 + SPRITE_TOP_CELL * SCENE_PITCH);
     lv_obj_remove_flag(sprite, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(sprite, draw_sprite, LV_EVENT_DRAW_MAIN, NULL);
@@ -164,7 +190,7 @@ void clock_decoration_create(lv_obj_t *screen)
 
 void clock_decoration_show(int64_t now_us)
 {
-    if (!sprite || clock_hour_scene_test_active() || clock_hour_scene_active()) return;
+    if (!sprite || char_test || clock_hour_scene_test_active() || clock_hour_scene_active()) return;
     seed_random(now_us);
     character = (unsigned)rand() % CLOCK_DANCE_COUNT;
     transition = next_transition();
@@ -198,10 +224,29 @@ void clock_decoration_hour(int64_t now_us)
 void clock_decoration_test(int64_t now_us)
 {
     if (!sprite) return;
+    char_test = false;
     hide_at_us = 0;
     lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
     clock_hour_scene_test(now_us);
+}
+
+bool clock_decoration_char_test_active(void) { return char_test; }
+
+void clock_decoration_test_chars(int64_t now_us)
+{
+    if (!sprite) return;
+    char_test = true;
+    character = 0;
+    pose = 0;
+    progress = CLOCK_REVEAL_MS;
+    started_at_us = now_us;
+    hide_at_us = now_us + (int64_t)CLOCK_DANCE_COUNT * CLOCK_DECORATION_CHAR_TEST_MS * 1000;
+    lv_obj_set_x(sprite, (CLOCK_MOTION_MAX_CELL / 2) * SCENE_PITCH);
+    lv_obj_remove_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(sprite, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_invalidate(backdrop);
+    lv_obj_invalidate(sprite);
 }
 
 void clock_decoration_poll(int64_t now_us)
@@ -211,6 +256,29 @@ void clock_decoration_poll(int64_t now_us)
         lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
         hide_at_us = 0;
+        char_test = false;
+    } else if (char_test) {
+        int64_t elapsed = now_us - started_at_us;
+        unsigned next_character = (unsigned)(elapsed /
+                                             ((int64_t)CLOCK_DECORATION_CHAR_TEST_MS * 1000));
+        if (next_character >= CLOCK_DANCE_COUNT) {
+            lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
+            hide_at_us = 0;
+            char_test = false;
+            return;
+        }
+        if (character != next_character) {
+            character = next_character;
+            lv_obj_invalidate(backdrop);
+            lv_obj_invalidate(sprite);
+        }
+        unsigned next_pose = (unsigned)(elapsed /
+                                       ((int64_t)CLOCK_KITTY_FRAME_MS * 1000)) % CLOCK_KITTY_FRAMES;
+        if (pose != next_pose) {
+            pose = next_pose;
+            lv_obj_invalidate(sprite);
+        }
     } else {
         int64_t elapsed = now_us - started_at_us;
         unsigned next_progress = (unsigned)(elapsed / 1000);
@@ -227,7 +295,7 @@ void clock_decoration_poll(int64_t now_us)
         }
         if (progress == CLOCK_REVEAL_MS) {
             uint64_t animation_us = (uint64_t)(elapsed - (int64_t)CLOCK_REVEAL_MS * 1000);
-            lv_obj_set_x(sprite, clock_motion_position(&motion, animation_us) * CLOCK_PIXEL_PITCH);
+            lv_obj_set_x(sprite, clock_motion_position(&motion, animation_us) * SCENE_PITCH);
             lv_obj_remove_flag(sprite, LV_OBJ_FLAG_HIDDEN);
         }
         else lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);

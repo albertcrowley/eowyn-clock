@@ -2,8 +2,8 @@
 #include <stdint.h>
 
 enum {
-    CLOCK_KITTY_WIDTH = 28,
-    CLOCK_KITTY_HEIGHT = 28,
+    CLOCK_KITTY_WIDTH = 56,
+    CLOCK_KITTY_HEIGHT = 56,
     CLOCK_KITTY_FRAMES = 4,
     CLOCK_KITTY_FRAME_MS = 220,
 };

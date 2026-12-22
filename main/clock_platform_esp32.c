@@ -1,4 +1,6 @@
 #include "clock_platform.h"
+#include "board.h"
+#include <stddef.h>
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
@@ -6,6 +8,11 @@
 int64_t clock_platform_now_us(void)
 {
     return esp_timer_get_time();
+}
+
+void clock_platform_set_brightness(unsigned percent)
+{
+    board_set_brightness(percent);
 }
 
 static const char *const preferences_tag = "clock_preferences";
@@ -26,11 +33,15 @@ bool clock_platform_load_preferences(clock_preferences_t *preferences)
     result = nvs_open(preferences_namespace, NVS_READONLY, &handle);
     if (result != ESP_OK) return false;
 
-    clock_preferences_t saved;
+    clock_preferences_t saved = { .show_date = 1, .show_seconds = 0, .brightness = 100 };
     size_t size = sizeof(saved);
     result = nvs_get_blob(handle, preferences_key, &saved, &size);
     nvs_close(handle);
-    if (result != ESP_OK || size != sizeof(saved)) return false;
+    if (result != ESP_OK ||
+        (size != offsetof(clock_preferences_t, show_date) &&
+         size != offsetof(clock_preferences_t, show_seconds) &&
+         size != offsetof(clock_preferences_t, brightness) &&
+         size != sizeof(saved))) return false;
 
     *preferences = saved;
     return true;

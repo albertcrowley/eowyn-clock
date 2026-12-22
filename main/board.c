@@ -169,8 +169,20 @@ void board_init(void)
     lv_indev_set_read_cb(input, read_touch);
 }
 
+static unsigned backlight_percent = 100;
+static bool backlight_enabled;
+
+void board_set_brightness(unsigned percent)
+{
+    backlight_percent = percent > 100 ? 100 : percent;
+    if (!backlight_enabled) return;
+    uint32_t duty = (2047 * backlight_percent + 50) / 100;
+    ESP_ERROR_CHECK(ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty));
+    ESP_ERROR_CHECK(ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0));
+}
+
 void board_backlight_on(void)
 {
-    ESP_ERROR_CHECK(ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 1600));
-    ESP_ERROR_CHECK(ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0));
+    backlight_enabled = true;
+    board_set_brightness(backlight_percent);
 }

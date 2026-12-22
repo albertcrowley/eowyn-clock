@@ -1,4 +1,4 @@
-# Convert the 2x2 dance sheet to four 28x28 palette frames on the LED grid.
+# Convert the 2x2 dance sheet to four 56x56 palette frames on the 4x4 LED grid.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path $PSScriptRoot -Parent
@@ -9,11 +9,11 @@ try {
     if ($image.Width % 2 -or $image.Height % 2) { throw 'The dance sheet must contain four equal quadrants.' }
     for ($frame = 0; $frame -lt 4; $frame++) {
         $rows = @()
-        for ($y = 0; $y -lt 28; $y++) {
+        for ($y = 0; $y -lt 56; $y++) {
             $row = @()
-            for ($x = 0; $x -lt 28; $x++) {
-                $sourceX = [int][Math]::Floor((($frame % 2) + ($x + 0.5) / 28) * $image.Width / 2)
-                $sourceY = [int][Math]::Floor(([Math]::Floor($frame / 2) + ($y + 0.5) / 28) * $image.Height / 2)
+            for ($x = 0; $x -lt 56; $x++) {
+                $sourceX = [int][Math]::Floor((($frame % 2) + ($x + 0.5) / 56) * $image.Width / 2)
+                $sourceY = [int][Math]::Floor(([Math]::Floor($frame / 2) + ($y + 0.5) / 56) * $image.Height / 2)
                 $color = $image.GetPixel($sourceX, $sourceY)
                 $ink = 0
                 if ($color.A -ge 128) {
