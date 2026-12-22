@@ -11,6 +11,7 @@
 #include "clock_network.h"
 #include "clock_pixel_ui.h"
 #include "clock_timer.h"
+#include "clock_hour_scene.h"
 #include "lvgl.h"
 
 static clock_model_t clock_state;
@@ -30,6 +31,7 @@ static lv_obj_t *sounds_dialog;
 static lv_obj_t *sound_name_label;
 static lv_obj_t *volume_label;
 static lv_obj_t *timer_dialog, *timer_status, *timer_stop_panel;
+static lv_obj_t *timer_button_label;
 static lv_obj_t *timer_digits[4];
 static unsigned timer_draft[4];
 static clock_timer_t countdown;
@@ -99,6 +101,13 @@ static void show_timer_digits(void)
 static void open_timer(lv_event_t *event)
 {
     (void)event;
+    if (countdown.running) {
+        clock_timer_stop(&countdown);
+        chime_alarm_stop();
+        lv_label_set_text(timer_button_label, "Set timer");
+        lv_display_trigger_activity(NULL);
+        return;
+    }
     unsigned seconds = clock_timer_remaining(&countdown, clock_platform_now_us());
     timer_draft[0] = seconds / 600;
     timer_draft[1] = seconds / 60 % 10;
@@ -126,6 +135,7 @@ static void timer_action(lv_event_t *event)
     if (action == 0) {
         unsigned seconds = timer_draft[0] * 600 + timer_draft[1] * 60 + timer_draft[2] * 10 + timer_draft[3];
         if (!clock_timer_start(&countdown, seconds, clock_platform_now_us())) return;
+        lv_label_set_text(timer_button_label, "Cancel timer");
         chime_alarm_stop();
         lv_obj_add_flag(timer_stop_panel, LV_OBJ_FLAG_HIDDEN);
         close_options(NULL);
@@ -138,6 +148,7 @@ static void timer_action(lv_event_t *event)
     } else {
         clock_timer_stop(&countdown);
         chime_alarm_stop();
+        lv_label_set_text(timer_button_label, "Set timer");
         lv_obj_add_flag(timer_dialog, LV_OBJ_FLAG_HIDDEN);
     }
     lv_display_trigger_activity(NULL);
@@ -216,6 +227,9 @@ static void update_clock(lv_timer_t *timer)
         lv_obj_add_flag(timer_stop_panel, LV_OBJ_FLAG_HIDDEN);
     }
     unsigned remaining = clock_timer_remaining(&countdown, monotonic);
+    const char *timer_button_text = countdown.running ? "Cancel timer" : "Set timer";
+    if (strcmp(lv_label_get_text(timer_button_label), timer_button_text) != 0)
+        lv_label_set_text(timer_button_label, timer_button_text);
     if (countdown.running) lv_label_set_text_fmt(timer_status, "Timer %02u:%02u", remaining / 60, remaining % 60);
     else lv_label_set_text(timer_status, "");
     clock_network_status_t network;
@@ -224,13 +238,22 @@ static void update_clock(lv_timer_t *timer)
     bool corrected = network.time_valid && network.time_generation != time_generation;
     if (corrected) {
         bool was_running = clock_state.is_set;
+        clock_time_t previous_time;
+        bool had_previous = clock_model_read(&clock_state, monotonic, &previous_time);
         corrected = clock_model_sync_utc(&clock_state, network.utc_seconds, network.sampled_at_us);
         time_generation = network.time_generation;
         if (corrected) {
+            clock_time_t corrected_time;
+            if (had_previous && clock_model_read(&clock_state, monotonic, &corrected_time) &&
+                (previous_time.hour != corrected_time.hour ||
+                 (previous_time.date_valid && corrected_time.date_valid &&
+                  (previous_time.year != corrected_time.year || previous_time.month != corrected_time.month ||
+                   previous_time.day != corrected_time.day)))) clock_hour_scene_reset();
             chime_clock_sync_utc(network.utc_seconds, network.sampled_at_us);
             if (!was_running) {
                 close_options(NULL);
-                clock_decoration_show(clock_platform_now_us());
+                // Temporary startup test: always start the cat scene on first sync.
+                clock_hour_scene_hour(monotonic, CLOCK_HOUR_CAT);
             }
         }
     }
@@ -260,6 +283,7 @@ static void update_clock(lv_timer_t *timer)
     static int displayed_remaining = -1;
     clock_time_t now;
     if (clock_model_read(&clock_state, clock_platform_now_us(), &now)) {
+        clock_hour_scene_poll(monotonic, now.minute, now.second);
         lv_obj_remove_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
         if (countdown.running) {
@@ -333,11 +357,15 @@ static void start_clock(lv_event_t *event)
 {
     (void)event;
     int64_t now_us = clock_platform_now_us();
+    bool was_running = clock_state.is_set;
+    clock_hour_scene_reset();
     clock_model_set(&clock_state, draft_hour, draft_minute, now_us);
     chime_clock_started(draft_hour, draft_minute, now_us);
     update_clock(NULL);
     close_options(NULL);
-    clock_decoration_show(now_us);
+    // Temporary startup test: later manual adjustments retain their normal behavior.
+    if (!was_running) clock_hour_scene_hour(now_us, CLOCK_HOUR_CAT);
+    else clock_decoration_show(now_us);
 }
 
 static void cancel_settings(lv_event_t *event)
@@ -399,15 +427,16 @@ void clock_ui_create(void)
     lv_obj_t *options_title = lv_label_create(options);
     lv_label_set_text(options_title, "Options");
     lv_obj_align(options_title, LV_ALIGN_TOP_MID, 0, 40);
-    lv_obj_t *settings_button = button(options, "Set time", -384, -145, open_settings, 0);
-    lv_obj_set_width(settings_button, 180);
-    lv_obj_t *timer_button = button(options, "Set timer", -192, -145, open_timer, 0);
-    lv_obj_set_width(timer_button, 180);
-    lv_obj_t *colors_button = button(options, "Set colors", 0, -145, open_colors, 0);
+    lv_obj_t *settings_button = button(options, "Set time", -390, -145, open_settings, 0);
+    lv_obj_set_width(settings_button, 175);
+    lv_obj_t *timer_button = button(options, "Set timer", -185, -145, open_timer, 0);
+    lv_obj_set_width(timer_button, 210);
+    timer_button_label = lv_obj_get_child(timer_button, 0);
+    lv_obj_t *colors_button = button(options, "Set colors", 16, -145, open_colors, 0);
     lv_obj_set_width(colors_button, 180);
-    lv_obj_t *sounds_button = button(options, "Sounds", 192, -145, open_sounds, 0);
+    lv_obj_t *sounds_button = button(options, "Sounds", 210, -145, open_sounds, 0);
     lv_obj_set_width(sounds_button, 180);
-    lv_obj_t *wifi_button = button(options, "Wi-Fi", 384, -145, open_wifi, 0);
+    lv_obj_t *wifi_button = button(options, "Wi-Fi", 395, -145, open_wifi, 0);
     lv_obj_set_width(wifi_button, 180);
     timer_status = lv_label_create(options);
     lv_obj_align(timer_status, LV_ALIGN_TOP_RIGHT, -30, 40);
@@ -436,8 +465,8 @@ void clock_ui_create(void)
     lv_obj_set_style_pad_column(beep_selector, 6, 0);
     lv_obj_align(beep_selector, LV_ALIGN_CENTER, 0, 110);
     lv_obj_add_event_cb(beep_selector, beep_mode_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_t *test_button = button(options, "Test animations", -125, 220, test_animations, 0);
-    lv_obj_set_width(test_button, 240);
+    lv_obj_t *test_button = button(options, "Test animations", -140, 220, test_animations, 0);
+    lv_obj_set_width(test_button, 270);
     button(options, "Done", 140, 220, close_options, 0);
 
     dialog = lv_obj_create(screen);
@@ -574,7 +603,9 @@ void clock_ui_create(void)
     lv_timer_create(update_clock, 100, NULL);
 }
 
-void clock_ui_hour_chime(void)
+void clock_ui_chime(int quarter)
 {
-    clock_decoration_show(clock_platform_now_us());
+    int64_t now_us = clock_platform_now_us();
+    if (quarter == 0) clock_decoration_hour(now_us);
+    else if (quarter >= 1 && quarter <= 3) clock_decoration_show(now_us);
 }

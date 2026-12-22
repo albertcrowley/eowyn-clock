@@ -22,7 +22,7 @@ add_executable(eowyn-clock-simulator WIN32
     "${CLOCK_DIR}/clock_ui.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c" "${CLOCK_DIR}/clock_timer.c"
     "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_schedule.c"
     "${CLOCK_DIR}/clock_decoration.c" "${CLOCK_DIR}/clock_color_picker.c"
-    "${CLOCK_DIR}/clock_pixel_ui.c" "${CLOCK_DIR}/clock_pixel_fonts.c" "${CLOCK_DIR}/clock_kitty_sprite.c" "${CLOCK_DIR}/clock_dance_sprites.c" "${CLOCK_DIR}/clock_reveal.c" "${CLOCK_DIR}/clock_motion.c")
+    "${CLOCK_DIR}/clock_pixel_ui.c" "${CLOCK_DIR}/clock_pixel_fonts.c" "${CLOCK_DIR}/clock_kitty_sprite.c" "${CLOCK_DIR}/clock_dance_sprites.c" "${CLOCK_DIR}/clock_reveal.c" "${CLOCK_DIR}/clock_motion.c" "${CLOCK_DIR}/clock_hour_cat.c" "${CLOCK_DIR}/clock_hour_kiki.c" "${CLOCK_DIR}/clock_hour_broom_girl.c" "${CLOCK_DIR}/clock_hour_scene.c")
 target_include_directories(eowyn-clock-simulator PRIVATE "${CLOCK_DIR}" "../components/clock_network/include")
 target_link_libraries(eowyn-clock-simulator PRIVATE lvgl winmm)
 if(CLOCK_SIM_OUTPUT_NAME)

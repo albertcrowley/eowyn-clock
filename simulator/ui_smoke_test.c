@@ -4,6 +4,7 @@
 #include "lvgl.h"
 #include "chime.h"
 #include "clock_decoration.h"
+#include "clock_hour_scene.h"
 #include "clock_kitty_sprite.h"
 #include "clock_reveal.h"
 #include "clock_motion.h"
@@ -154,6 +155,40 @@ static lv_obj_t *find_swatch(lv_obj_t *panel, uint32_t color, unsigned row)
 
 int simulator_ui_smoke_test(lv_obj_t *screen)
 {
+    lv_obj_t *startup_dialog = lv_obj_get_parent(lv_obj_get_parent(find_label(screen, "Hour +")));
+    lv_obj_add_flag(startup_dialog, LV_OBJ_FLAG_HIDDEN);
+    if (clock_hour_scene_yarn_column(0, 0) != 0 || clock_hour_scene_yarn_column(59, 59) != 190 ||
+        clock_hour_scene_yarn_column(30, 0) != 95) return 69;
+    if (clock_hour_scene_kiki_column(0, 0) != 0 || clock_hour_scene_kiki_column(30, 0) != 100 ||
+        clock_hour_scene_kiki_column(59, 59) != 200) return 84;
+    clock_hour_scene_hour(1000000, true);
+    if (!clock_hour_scene_active()) return 70;
+    clock_hour_scene_poll(1801000000, 30, 0);
+    lv_refr_now(NULL);
+    if (rendered_pixel(0, 324) != 0x38566b || rendered_pixel(97 * 4, 324 + 55 * 4) != 0xffa7be ||
+        rendered_pixel(229 * 4, 324 + 64 * 4) != 0x393839 ||
+        rendered_pixel(228 * 4, 324 + 29 * 4) != 0x9cbeff) return 74;
+    clock_hour_scene_hour(3601000000LL, false);
+    clock_hour_scene_poll(3603999999LL, 0, 2);
+    if (!clock_hour_scene_active()) return 71;
+    clock_hour_scene_poll(3604000000LL, 0, 3);
+    if (clock_hour_scene_active()) return 72;
+    clock_hour_scene_hour(4000000000LL, true);
+    clock_hour_scene_hour(7600000000LL, true);
+    clock_hour_scene_poll(7603000000LL, 0, 3);
+    if (!clock_hour_scene_active()) return 73;
+    clock_hour_scene_reset();
+    clock_hour_scene_hour(8000000000LL, CLOCK_HOUR_KIKI);
+    if (clock_hour_scene_current() != CLOCK_HOUR_KIKI) return 85;
+    clock_hour_scene_hour(11600000000LL, CLOCK_HOUR_NONE);
+    if (clock_hour_scene_active()) return 86;
+    clock_hour_scene_hour(12000000000LL, CLOCK_HOUR_CAT);
+    clock_hour_scene_hour(15600000000LL, CLOCK_HOUR_KIKI);
+    if (clock_hour_scene_current() != CLOCK_HOUR_CAT) return 90;
+    clock_hour_scene_poll(15603000000LL, 0, 3);
+    if (clock_hour_scene_current() != CLOCK_HOUR_KIKI) return 91;
+    clock_hour_scene_reset();
+    lv_obj_remove_flag(startup_dialog, LV_OBJ_FLAG_HIDDEN);
     for (unsigned start = 0; start <= CLOCK_MOTION_MAX_CELL; ++start) {
         for (int direction = -1; direction <= 1; direction += 2) {
             const unsigned speeds[] = {0, CLOCK_MOTION_SLOW, CLOCK_MOTION_FAST};
@@ -236,6 +271,9 @@ int simulator_ui_smoke_test(lv_obj_t *screen)
     if (!find_label(screen, "01:00") || !find_label(screen, "AM")) {
         return 5;
     }
+    if (!clock_hour_scene_active()) return 79;
+    clock_hour_scene_reset();
+    clock_decoration_show(clock_platform_now_us());
     lv_obj_t *done = lv_obj_get_parent(find_label(screen, "Done"));
     lv_obj_t *set_time = lv_obj_get_parent(find_label(screen, "Set time"));
     lv_obj_t *cancel = lv_obj_get_parent(find_label(screen, "Cancel"));
@@ -286,8 +324,9 @@ int simulator_ui_smoke_test(lv_obj_t *screen)
     lv_timer_handler();
     if (!find_label(screen, "00:02") || !hidden(ampm_label)) return 67;
     lv_obj_send_event(screen, LV_EVENT_PRESSED, NULL);
+    if (!find_button(screen, "Cancel timer") || hidden(set_timer)) return 80;
     lv_obj_send_event(set_timer, LV_EVENT_CLICKED, NULL);
-    lv_obj_send_event(find_button(timer_panel, "Clear timer"), LV_EVENT_CLICKED, NULL);
+    if (!hidden(timer_panel) || !find_button(screen, "Set timer")) return 81;
     Sleep(150);
     lv_timer_handler();
     if (!find_label(screen, "01:00") || hidden(ampm_label)) return 68;
@@ -320,7 +359,7 @@ int simulator_ui_smoke_test(lv_obj_t *screen)
     lv_obj_send_event(done, LV_EVENT_CLICKED, NULL);
     lv_obj_t *corner = sprite;
     int64_t preview_start = clock_platform_now_us();
-    clock_decoration_test(preview_start);
+    clock_decoration_show(preview_start);
     clock_decoration_poll(preview_start + 1200000);
     lv_refr_now(NULL);
     lv_area_t decoration_area, time_area;
@@ -353,27 +392,58 @@ int simulator_ui_smoke_test(lv_obj_t *screen)
         }
     }
     now = preview_start;
-    uint32_t previous_hash = 0;
-    unsigned transition_counts[CLOCK_REVEAL_COUNT] = {0};
-    for (unsigned character = 0; character < CLOCK_DANCE_COUNT; ++character) {
-        int64_t at = now + (int64_t)character * CLOCK_DANCE_TEST_MS * 1000;
-        clock_decoration_poll(at + 1200000);
-        if (clock_decoration_character() != CLOCK_DANCE_COUNT - 1 - character) return 64;
-        unsigned selected_transition = clock_decoration_transition();
-        if (selected_transition >= CLOCK_REVEAL_COUNT) return 46;
-        ++transition_counts[selected_transition];
-        lv_refr_now(NULL);
-        uint32_t hash = sprite_hash(sprite);
-        if (hidden(sprite) || (character && hash == previous_hash)) return 43;
-        previous_hash = hash;
-        clock_decoration_show(at); // Scheduled decorations must not interrupt the preview.
-        clock_decoration_poll(at + (int64_t)CLOCK_DANCE_TEST_MS * 1000 - 1);
-        if (hidden(sprite)) return 44;
-    }
-    for (unsigned mode = 0; mode < CLOCK_REVEAL_COUNT; ++mode)
-        if (transition_counts[mode] < 2) return 47;
-    clock_decoration_poll(now + (int64_t)CLOCK_DANCE_COUNT * CLOCK_DANCE_TEST_MS * 1000);
-    if (!hidden(sprite)) return 45;
+    clock_decoration_test(now);
+    if (!clock_hour_scene_test_active() || !hidden(sprite)) return 43;
+    clock_hour_scene_poll(now, 42, 0);
+    lv_refr_now(NULL);
+    if (rendered_pixel(2 * 4, 324 + 55 * 4) != 0xffa7be) return 44;
+    clock_hour_scene_poll(now + 4900000, 42, 4);
+    lv_refr_now(NULL);
+    if (rendered_pixel(228 * 4, 324 + 29 * 4) != 0x9cbeff) return 82;
+    clock_hour_scene_poll(now + 5100000, 42, 5);
+    lv_refr_now(NULL);
+    if (rendered_pixel(228 * 4, 324 + 29 * 4) == 0x9cbeff ||
+        rendered_pixel(230 * 4, 324 + 29 * 4) != 0x9cbeff) return 83;
+    clock_ui_chime(1);
+    clock_hour_scene_poll(now + 13500000, 42, 13);
+    lv_refr_now(NULL);
+    if (!clock_hour_scene_test_active() || !hidden(sprite) ||
+        rendered_pixel(97 * 4, 324 + 55 * 4) != 0xffa7be) return 45;
+    clock_hour_scene_poll(now + 27000000, 42, 27);
+    lv_refr_now(NULL);
+    if (!clock_hour_scene_test_active() || rendered_pixel(192 * 4, 324 + 55 * 4) != 0xffa7be) return 46;
+    clock_hour_scene_poll(now + 29900000, 42, 29);
+    if (!clock_hour_scene_test_active()) return 47;
+    clock_hour_scene_poll(now + 30000000, 42, 30);
+    if (clock_hour_scene_test_active()) return 64;
+    clock_hour_scene_hour(now, true);
+    clock_hour_scene_test(now);
+    if (clock_hour_scene_preview_kind() != CLOCK_HOUR_KIKI) return 87;
+    clock_hour_scene_poll(now, 42, 0);
+    lv_refr_now(NULL);
+    if (rendered_pixel(29 * 4, 324 + 11 * 4) != 0xff0810 ||
+        rendered_pixel(129 * 4, 324 + 11 * 4) != 0x688eac) return 88;
+    clock_hour_scene_poll(now + 15000000, 42, 15);
+    lv_refr_now(NULL);
+    if (rendered_pixel(29 * 4, 324 + 11 * 4) != 0x688eac ||
+        rendered_pixel(129 * 4, 324 + 11 * 4) != 0xff0810) return 89;
+    clock_hour_scene_poll(now + 30000000, 42, 30);
+    if (clock_hour_scene_test_active() || !clock_hour_scene_active()) return 78;
+    clock_hour_scene_test(now);
+    if (clock_hour_scene_preview_kind() != CLOCK_HOUR_BROOM_GIRL) return 93;
+    clock_hour_scene_poll(now, 42, 0);
+    lv_refr_now(NULL);
+    if (rendered_pixel(34 * 4, 324 + 14 * 4) != 0xd63439 ||
+        rendered_pixel(134 * 4, 324 + 14 * 4) != 0x688eac) return 94;
+    clock_hour_scene_poll(now + 15000000, 42, 15);
+    lv_refr_now(NULL);
+    if (rendered_pixel(34 * 4, 324 + 14 * 4) != 0x688eac) return 95;
+    clock_hour_scene_poll(now + 30000000, 42, 30);
+    if (clock_hour_scene_test_active() || !clock_hour_scene_active()) return 96;
+    clock_hour_scene_test(now);
+    if (clock_hour_scene_preview_kind() != CLOCK_HOUR_CAT) return 97;
+    clock_hour_scene_poll(now + 30000000, 42, 30);
+    clock_hour_scene_reset();
     clock_decoration_show(now);
     clock_decoration_poll(now + duration - 1);
     if (lv_obj_has_flag(corner, LV_OBJ_FLAG_HIDDEN)) {
@@ -383,9 +453,32 @@ int simulator_ui_smoke_test(lv_obj_t *screen)
     if (!lv_obj_has_flag(corner, LV_OBJ_FLAG_HIDDEN)) {
         return 13;
     }
-    clock_ui_hour_chime();
+    clock_ui_chime(0);
     clock_decoration_poll(clock_platform_now_us() + 1200000);
-    if (lv_obj_has_flag(corner, LV_OBJ_FLAG_HIDDEN)) return 14;
+    if (lv_obj_has_flag(corner, LV_OBJ_FLAG_HIDDEN) && !clock_hour_scene_active()) return 14;
+    clock_hour_scene_reset();
+    clock_decoration_poll(clock_platform_now_us() + (int64_t)CLOCK_DECORATION_DURATION_MS * 1000);
+    for (int quarter = 1; quarter <= 3; ++quarter) {
+        clock_ui_chime(quarter);
+        clock_decoration_poll(clock_platform_now_us() + 1200000);
+        if (hidden(sprite)) return 75;
+        clock_decoration_poll(clock_platform_now_us() + (int64_t)CLOCK_DECORATION_DURATION_MS * 1000);
+        if (!hidden(sprite)) return 76;
+    }
+    clock_hour_scene_hour(clock_platform_now_us(), true);
+    for (int quarter = 1; quarter <= 3; ++quarter) {
+        clock_ui_chime(quarter);
+        clock_decoration_poll(clock_platform_now_us() + 1200000);
+        if (!clock_hour_scene_active() || !hidden(sprite)) return 77;
+    }
+    clock_hour_scene_reset();
+    clock_hour_scene_hour(clock_platform_now_us(), CLOCK_HOUR_KIKI);
+    for (int quarter = 1; quarter <= 3; ++quarter) {
+        clock_ui_chime(quarter);
+        clock_decoration_poll(clock_platform_now_us() + 1200000);
+        if (clock_hour_scene_current() != CLOCK_HOUR_KIKI || !hidden(sprite)) return 92;
+    }
+    clock_hour_scene_reset();
 
     test_tick = lv_tick_get();
     lv_tick_set_cb(read_test_tick);
@@ -457,7 +550,7 @@ int simulator_ui_smoke_test(lv_obj_t *screen)
     if (rendered_pixel(7, 0) != 0x0000ff) {
         return 30;
     }
-    clock_decoration_test(clock_platform_now_us());
+    clock_decoration_show(clock_platform_now_us());
     clock_decoration_poll(clock_platform_now_us() + 1200000);
     lv_refr_now(NULL);
     if (hidden(sprite)) return 34;
@@ -497,9 +590,10 @@ int simulator_ui_smoke_test(lv_obj_t *screen)
     test_tick += 100;
     lv_timer_handler();
     if (!find_label(screen, "01:59") || !find_label(screen, "2026-03-08")) return 41;
+    clock_hour_scene_hour(clock_platform_now_us(), true);
     clock_network_simulate_utc(1772953200, clock_platform_now_us());
     test_tick += 100;
     lv_timer_handler();
-    if (!find_label(screen, "03:00")) return 42;
+    if (!find_label(screen, "03:00") || clock_hour_scene_active()) return 42;
     return 0;
 }

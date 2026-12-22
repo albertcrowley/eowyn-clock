@@ -4,6 +4,7 @@
 #include "clock_dance_sprites.h"
 #include "clock_reveal.h"
 #include "clock_motion.h"
+#include "clock_hour_scene.h"
 #include <stdlib.h>
 
 static lv_obj_t *sprite;
@@ -12,7 +13,6 @@ static int64_t hide_at_us;
 static int64_t started_at_us;
 static unsigned pose;
 static unsigned character;
-static bool testing;
 static unsigned transition, progress;
 static unsigned transition_bag[CLOCK_REVEAL_COUNT];
 static uint16_t row_delays[CLOCK_REVEAL_ROWS];
@@ -67,12 +67,6 @@ static unsigned next_transition(void)
     }
     return selected;
 }
-
-unsigned clock_decoration_transition(void)
-{
-    return transition;
-}
-unsigned clock_decoration_character(void) { return character; }
 
 const clock_dance_style_t clock_dance_styles[CLOCK_DANCE_COUNT] = {
     {"Hello Kitty", 0x284b72}, {"Cinnamoroll", 0x466b9e},
@@ -163,11 +157,12 @@ void clock_decoration_create(lv_obj_t *screen)
     lv_obj_remove_flag(sprite, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(sprite, draw_sprite, LV_EVENT_DRAW_MAIN, NULL);
+    clock_hour_scene_create(screen);
 }
 
 void clock_decoration_show(int64_t now_us)
 {
-    if (!sprite || testing) return;
+    if (!sprite || clock_hour_scene_test_active() || clock_hour_scene_active()) return;
     seed_random(now_us);
     character = (unsigned)rand() % CLOCK_DANCE_COUNT;
     transition = next_transition();
@@ -181,22 +176,30 @@ void clock_decoration_show(int64_t now_us)
     lv_obj_invalidate(backdrop);
 }
 
-void clock_decoration_test(int64_t now_us)
+void clock_decoration_hour(int64_t now_us)
 {
     if (!sprite) return;
     seed_random(now_us);
-    testing = true;
-    transitions_left = 0;
-    character = CLOCK_DANCE_COUNT - 1;
-    transition = next_transition();
-    choose_motion(CLOCK_DANCE_TEST_MS - CLOCK_REVEAL_MS);
-    progress = 0;
-    pose = 0;
-    started_at_us = now_us;
-    hide_at_us = now_us + (int64_t)CLOCK_DANCE_COUNT * CLOCK_DANCE_TEST_MS * 1000;
+    clock_hour_scene_kind_t selected = (unsigned)rand() % 4 == 0
+                                     ? (clock_hour_scene_kind_t)(CLOCK_HOUR_CAT + (unsigned)rand() % (CLOCK_HOUR_COUNT - CLOCK_HOUR_CAT))
+                                     : CLOCK_HOUR_NONE;
+    clock_hour_scene_hour(now_us, selected);
+    if (clock_hour_scene_active()) {
+        if (!clock_hour_scene_test_active()) {
+            lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
+            hide_at_us = 0;
+        }
+    } else clock_decoration_show(now_us);
+}
+
+void clock_decoration_test(int64_t now_us)
+{
+    if (!sprite) return;
+    hide_at_us = 0;
     lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_invalidate(backdrop);
+    lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
+    clock_hour_scene_test(now_us);
 }
 
 void clock_decoration_poll(int64_t now_us)
@@ -206,29 +209,22 @@ void clock_decoration_poll(int64_t now_us)
         lv_obj_add_flag(sprite, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
         hide_at_us = 0;
-        testing = false;
     } else {
         int64_t elapsed = now_us - started_at_us;
-        unsigned next_character = testing ? CLOCK_DANCE_COUNT - 1 - (unsigned)(elapsed / ((int64_t)CLOCK_DANCE_TEST_MS * 1000)) : character;
-        unsigned next_progress = (unsigned)((testing ? elapsed % ((int64_t)CLOCK_DANCE_TEST_MS * 1000) : elapsed) / 1000);
+        unsigned next_progress = (unsigned)(elapsed / 1000);
         if (next_progress > CLOCK_REVEAL_MS) next_progress = CLOCK_REVEAL_MS;
-        if (character != next_character) {
-            transition = next_transition();
-            choose_motion(CLOCK_DANCE_TEST_MS - CLOCK_REVEAL_MS);
-        }
-        if (progress != next_progress || character != next_character) {
+        if (progress != next_progress) {
             progress = next_progress;
             lv_obj_invalidate(backdrop);
         }
-        unsigned next_pose = (unsigned)((elapsed % ((int64_t)CLOCK_DANCE_TEST_MS * 1000)) /
+        unsigned next_pose = (unsigned)(elapsed /
                                        ((int64_t)CLOCK_KITTY_FRAME_MS * 1000)) % CLOCK_KITTY_FRAMES;
-        if (pose != next_pose || character != next_character) {
+        if (pose != next_pose) {
             pose = next_pose;
-            character = next_character;
             lv_obj_invalidate(sprite);
         }
         if (progress == CLOCK_REVEAL_MS) {
-            uint64_t animation_us = (uint64_t)((testing ? elapsed % ((int64_t)CLOCK_DANCE_TEST_MS * 1000) : elapsed) - (int64_t)CLOCK_REVEAL_MS * 1000);
+            uint64_t animation_us = (uint64_t)(elapsed - (int64_t)CLOCK_REVEAL_MS * 1000);
             lv_obj_set_x(sprite, clock_motion_position(&motion, animation_us) * CLOCK_PIXEL_PITCH);
             lv_obj_remove_flag(sprite, LV_OBJ_FLAG_HIDDEN);
         }
