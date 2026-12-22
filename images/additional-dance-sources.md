@@ -22,3 +22,4 @@ Subjects:
 - Calcifer the orange and yellow fire demon from Howl's Moving Castle happily flickering and dancing.
 - Two Ghibli soot sprites with big white eyes and little limbs dancing together.
 - Totoro the large grey forest spirit holding a leaf umbrella and gently dancing.
+- Green Yoshi dancing with articulated arm swings, head bobs, and alternating kicks.

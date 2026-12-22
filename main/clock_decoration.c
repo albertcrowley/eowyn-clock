@@ -79,7 +79,7 @@ const clock_dance_style_t clock_dance_styles[CLOCK_DANCE_COUNT] = {
     {"Snoopy", 0x476f92}, {"Woodstock", 0x527ca6},
     {"Kiki", 0x86a9ca}, {"Jiji", 0xe4bb89},
     {"Calcifer", 0x41576b}, {"Soot sprites", 0xd3b696},
-    {"Totoro", 0x6b9b83},
+    {"Totoro", 0x6b9b83}, {"Yoshi", 0x5c82b0},
 };
 
 static void draw_backdrop(lv_event_t *event)
