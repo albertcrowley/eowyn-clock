@@ -37,6 +37,46 @@ static unsigned timer_draft[4];
 static clock_timer_t countdown;
 static unsigned draft_hour;
 static unsigned draft_minute;
+static clock_preferences_t preferences, committed_preferences;
+static bool save_pending;
+static uint32_t preferences_changed_at;
+
+static void preferences_changed(void)
+{
+    save_pending = memcmp(&preferences, &committed_preferences, sizeof(preferences)) != 0;
+    preferences_changed_at = lv_tick_get();
+}
+
+static void save_preferences(void)
+{
+    if (!save_pending) return;
+    save_pending = false;
+    if (clock_platform_save_preferences(&preferences)) committed_preferences = preferences;
+}
+
+static void load_preferences(void)
+{
+    preferences = (clock_preferences_t){
+        .background = CLOCK_PIXEL_BACKGROUND,
+        .text = CLOCK_PIXEL_TEXT,
+        .volume = chime_get_volume(),
+        .beep_mode = chime_get_mode(),
+        .sound = chime_get_sound(),
+    };
+    clock_preferences_t saved;
+    if (clock_platform_load_preferences(&saved)) {
+        if (saved.background <= 0xffffff) preferences.background = saved.background;
+        if (saved.text <= 0xffffff) preferences.text = saved.text;
+        if (saved.volume <= 100) preferences.volume = saved.volume;
+        if (saved.beep_mode <= CHIME_MODE_ALWAYS) preferences.beep_mode = saved.beep_mode;
+        if (saved.sound < CHIME_SOUND_COUNT) preferences.sound = saved.sound;
+    }
+    chime_set_volume(preferences.volume);
+    chime_set_mode((chime_mode_t)preferences.beep_mode);
+    chime_set_sound((chime_sound_t)preferences.sound);
+    committed_preferences = preferences;
+}
+
 
 static void open_wifi(lv_event_t *event)
 {
@@ -67,6 +107,9 @@ static void wifi_action(lv_event_t *event)
 
 static void colors_changed(uint32_t background, uint32_t text)
 {
+    preferences.background = background;
+    preferences.text = text;
+    preferences_changed();
     lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(background), 0);
     lv_obj_set_style_text_color(time_label, lv_color_hex(text), 0);
     lv_obj_set_style_text_color(period_label, lv_color_hex(text), 0);
@@ -84,6 +127,7 @@ static void open_colors(lv_event_t *event)
 static void close_options(lv_event_t *event)
 {
     (void)event;
+    save_preferences();
     lv_obj_add_flag(dialog, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(options, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(colors_dialog, LV_OBJ_FLAG_HIDDEN);
@@ -169,6 +213,8 @@ static void sound_action(lv_event_t *event)
     if (action == 0 || action == 1) {
         unsigned sound = (chime_get_sound() + (action ? 1 : CHIME_SOUND_COUNT - 1)) % CHIME_SOUND_COUNT;
         chime_set_sound((chime_sound_t)sound);
+        preferences.sound = sound;
+        preferences_changed();
         lv_label_set_text(sound_name_label, chime_sound_name((chime_sound_t)sound));
     } else if (action == 2) chime_preview_sound();
     else lv_obj_add_flag(sounds_dialog, LV_OBJ_FLAG_HIDDEN);
@@ -198,6 +244,8 @@ static void volume_changed(lv_event_t *event)
 {
     unsigned volume = (unsigned)lv_slider_get_value(lv_event_get_target(event));
     chime_set_volume(volume);
+    preferences.volume = volume;
+    preferences_changed();
     lv_label_set_text_fmt(volume_label, "Volume: %u%%", volume);
 }
 
@@ -206,12 +254,16 @@ static void beep_mode_changed(lv_event_t *event)
     uint32_t selected = lv_buttonmatrix_get_selected_button(lv_event_get_target(event));
     if (selected <= CHIME_MODE_ALWAYS) {
         chime_set_mode((chime_mode_t)selected);
+        preferences.beep_mode = selected;
+        preferences_changed();
     }
 }
 
 static void update_clock(lv_timer_t *timer)
 {
     (void)timer;
+    // Coalesce slider drags and rapid selections into a single flash write.
+    if (save_pending && lv_tick_elaps(preferences_changed_at) >= 750) save_preferences();
     int64_t monotonic = clock_platform_now_us();
     bool was_alarming = countdown.alarming;
     clock_timer_event_t timer_event = clock_timer_poll(&countdown, monotonic);
@@ -387,11 +439,12 @@ static lv_obj_t *button(lv_obj_t *parent, const char *text, int x, int y,
 
 void clock_ui_create(void)
 {
+    load_preferences();
     lv_obj_t *screen = lv_screen_active();
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(screen, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(screen, open_options, LV_EVENT_PRESSED, NULL);
-    lv_obj_set_style_bg_color(screen, lv_color_hex(CLOCK_PIXEL_BACKGROUND), 0);
+    lv_obj_set_style_bg_color(screen, lv_color_hex(preferences.background), 0);
     lv_obj_set_style_text_color(screen, lv_color_white(), 0);
     lv_obj_set_style_text_font(screen, &clock_pixel_small, 0);
     clock_pixel_grid_create(screen);
@@ -399,18 +452,18 @@ void clock_ui_create(void)
     time_label = lv_label_create(screen);
     lv_label_set_text(time_label, "--:--");
     lv_obj_set_style_text_font(time_label, &clock_pixel_time, 0);
-    lv_obj_set_style_text_color(time_label, lv_color_hex(CLOCK_PIXEL_TEXT), 0);
+    lv_obj_set_style_text_color(time_label, lv_color_hex(preferences.text), 0);
     lv_obj_align(time_label, LV_ALIGN_TOP_MID, 0, 18);
     lv_obj_add_flag(time_label, LV_OBJ_FLAG_HIDDEN);
     period_label = lv_label_create(screen);
     lv_label_set_text(period_label, "");
     lv_obj_set_style_text_font(period_label, &clock_pixel_title, 0);
-    lv_obj_set_style_text_color(period_label, lv_color_hex(CLOCK_PIXEL_TEXT), 0);
+    lv_obj_set_style_text_color(period_label, lv_color_hex(preferences.text), 0);
     lv_obj_align(period_label, LV_ALIGN_TOP_RIGHT, -63, 279);
     lv_obj_add_flag(period_label, LV_OBJ_FLAG_HIDDEN);
     date_label = lv_label_create(screen);
     lv_label_set_text(date_label, "");
-    lv_obj_set_style_text_color(date_label, lv_color_hex(CLOCK_PIXEL_TEXT), 0);
+    lv_obj_set_style_text_color(date_label, lv_color_hex(preferences.text), 0);
     lv_obj_align(date_label, LV_ALIGN_TOP_LEFT, 63, 288);
     lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);
     clock_decoration_create(screen);
@@ -489,7 +542,7 @@ void clock_ui_create(void)
     startup_wifi_button = button(dialog, "Wi-Fi", -180, 125, open_wifi, 0);
     button(dialog, "Sounds", 0, 125, open_sounds, 0);
     button(dialog, "Start", 180, 125, start_clock, 0);
-    colors_dialog = clock_color_picker_create(screen, CLOCK_PIXEL_BACKGROUND, CLOCK_PIXEL_TEXT, colors_changed);
+    colors_dialog = clock_color_picker_create(screen, preferences.background, preferences.text, colors_changed);
     lv_obj_set_style_radius(colors_dialog, 2, 0);
     lv_obj_set_style_border_color(colors_dialog, lv_color_hex(0x4b7771), 0);
     wifi_dialog = lv_obj_create(screen);

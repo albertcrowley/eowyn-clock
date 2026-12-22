@@ -651,6 +651,11 @@ int simulator_ui_smoke_test(lv_obj_t *screen)
     test_tick += 30000;
     lv_timer_handler();
     if (!hidden(wifi_dialog)) return 40;
+    clock_preferences_t saved;
+    if (!clock_platform_load_preferences(&saved) ||
+        saved.background != 0x000000 || saved.text != 0x000000 ||
+        saved.volume != chime_get_volume() || saved.beep_mode != (uint32_t)chime_get_mode() ||
+        saved.sound != (uint32_t)chime_get_sound()) return 117;
     clock_network_simulate_utc(1772953199, clock_platform_now_us());
     test_tick += 100;
     lv_timer_handler();

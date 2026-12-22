@@ -8,7 +8,7 @@
 - V1.2 SDIO: D0 GPIO17, D1 GPIO16, D2 GPIO15, D3 GPIO14, CLK GPIO18, CMD GPIO19, C6 EN GPIO32. The older one-bit tutorial maps D0 differently and must not be copied.
 - Elecrow's V1.2 guide uses ESP-Hosted ~2.7.0 and esp_wifi_remote ^0.16.1. These expose the standard ESP-IDF esp_wifi APIs to P4 applications.
 - Locally cached ESP-Hosted 3.1.0 requires ESP-IDF >=5.5 and is unsuitable here. Version 2.7.0 supports IDF >=5.3. Compatible archives have been downloaded without changing the SDK.
-- Read-only P4 security inspection: Secure Boot and flash encryption disabled; key slots 0 through 5 report USER/EMPTY. No eFuses have been changed.
+- The initial read-only P4 inspection found Secure Boot and flash encryption disabled and all six key slots empty. KEY0 was provisioned afterward, as recorded below.
 
 ## Compatibility gate (passed)
 
@@ -32,7 +32,7 @@ The full network-enabled clock has also booted on the panel, initialized SDIO, a
 
 ## Component boundaries
 
-- A reusable networking component owns connection state, credential storage, provisioning lifecycle, and SNTP. UI code only queues requests and reads status snapshots; it never performs Wi-Fi RPCs, DNS, HTTP, flash writes, or blocking waits.
+- A reusable networking component owns connection state, credential storage, provisioning lifecycle, and SNTP. UI code only queues requests and reads status snapshots; it does not perform Wi-Fi RPCs, DNS, HTTP, or credential writes.
 - A separate portal layer registers HTTP handlers on ESP-IDF's server, keeping route ownership explicit for a later authenticated LAN settings/asset interface.
 - A bounded setup session uses a password-protected, per-device SoftAP, a phone-friendly network scan/credential form, DNS redirection, and HTTP captive-portal responses. Replacement credentials are saved only after obtaining an IP on the requested SSID; failures retain the last working stored credentials.
 - The setup hotspot uses the requested simple password `fastcat1` (eight characters, meeting WPA2's minimum), which is also displayed on the panel. Portal session tokens remain randomly generated.
@@ -41,7 +41,7 @@ The full network-enabled clock has also booted on the panel, initialized SDIO, a
 
 ## Storage provisioning
 
-Normal clock firmware does not burn eFuses. It accepts an existing HMAC_UP key only if the key is read/write protected, derives NVS keys using Espressif's security provider, and initializes only the `clock_wifi` partition with those keys. The general `nvs` partition remains available for nonsensitive SDK state; `WIFI_STORAGE_RAM` prevents credentials from being persisted by the driver or in the C6's flash. There is no plaintext-credential fallback.
+Normal clock firmware does not burn eFuses. It accepts an existing HMAC_UP key only if the key is read/write protected, derives NVS keys using Espressif's security provider, and initializes only the `clock_wifi` partition with those keys. The general `nvs` partition holds SDK state and ordinary clock preferences (sound, volume, beep schedule, and colors); `WIFI_STORAGE_RAM` prevents credentials from being persisted by the driver or in the C6's flash. There is no plaintext-credential fallback.
 
 `diagnostics/provision_storage` is a **separate, one-time, irreversible P4 application**. Its source is reviewable in `main/provision.c`. When explicitly flashed, it refuses to overwrite an occupied KEY0 slot, generates a 256-bit key with hardware entropy, writes it using `esp_efuse_write_key(... HMAC_UP ...)`, and verifies read/write protection. It never prints or exports the key. It does not enable Secure Boot, full flash encryption, or touch the C6. Once provisioned, that key slot cannot be reused or restored by reflashing; deleting saved Wi-Fi leaves the key available for the next configuration.
 
