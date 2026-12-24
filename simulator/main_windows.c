@@ -61,8 +61,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     }
     while (IsWindow(window)) {
         lv_timer_handler();
-        int quarter = chime_poll(clock_platform_now_us());
-        if (quarter >= 0) clock_ui_chime(quarter);
+        chime_poll(clock_platform_now_us());
         Sleep(10);
     }
     return 0;

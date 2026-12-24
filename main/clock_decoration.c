@@ -7,7 +7,7 @@
 #include "clock_hour_scene.h"
 #include <stdlib.h>
 
-enum { HOUR_SCENE_CHANCE_PERCENT = 25, PERCENT_TOTAL = 100, SCENE_PITCH = 4, SPRITE_TOP_CELL = 6 };
+enum { HOUR_SCENE_CHANCE_PERCENT = 10, VISIT_CHANCE_PERCENT = 10, PERCENT_TOTAL = 100, SCENE_PITCH = 4, SPRITE_TOP_CELL = 6 };
 
 static lv_obj_t *sprite;
 static lv_obj_t *backdrop;
@@ -21,6 +21,7 @@ static uint16_t row_delays[CLOCK_REVEAL_ROWS];
 static unsigned transitions_left;
 static bool random_seeded;
 static bool char_test;
+static int last_minute_of_day = -1;
 static clock_motion_t motion;
 
 static void choose_motion(unsigned duration_ms)
@@ -81,6 +82,7 @@ const clock_dance_style_t clock_dance_styles[CLOCK_DANCE_COUNT] = {
     {"Kiki", 0x86a9ca}, {"Jiji", 0xe4bb89},
     {"Calcifer", 0x41576b}, {"Soot sprites", 0xd3b696},
     {"Totoro", 0x6b9b83}, {"Yoshi", 0x5c82b0},
+    {"Raccoon", 0x587c82},
 };
 
 static void draw_color_run(lv_layer_t *layer, lv_draw_rect_dsc_t *cell,
@@ -204,12 +206,12 @@ void clock_decoration_show(int64_t now_us)
     lv_obj_invalidate(backdrop);
 }
 
-void clock_decoration_hour(int64_t now_us)
+static void clock_decoration_hour(int64_t now_us)
 {
     if (!sprite) return;
     seed_random(now_us);
     clock_hour_scene_kind_t selected = (unsigned)rand() % PERCENT_TOTAL < HOUR_SCENE_CHANCE_PERCENT
-                                     ? (clock_hour_scene_kind_t)(CLOCK_HOUR_CAT + (unsigned)rand() % (CLOCK_HOUR_COUNT - CLOCK_HOUR_CAT))
+                                     ? clock_hour_scene_pick((unsigned)rand())
                                      : CLOCK_HOUR_NONE;
     clock_hour_scene_hour(now_us, selected);
     if (clock_hour_scene_active()) {
@@ -218,7 +220,25 @@ void clock_decoration_hour(int64_t now_us)
             lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
             hide_at_us = 0;
         }
-    } else clock_decoration_show(now_us);
+    }
+}
+
+void clock_decoration_clock_tick(int64_t now_us, unsigned hour, unsigned minute, bool rebase)
+{
+    int minute_of_day = (int)(hour * 60 + minute);
+    int previous = last_minute_of_day;
+    last_minute_of_day = minute_of_day;
+
+    // A clock adjustment or missed minute must not replay an animation.
+    if (rebase || previous < 0 || minute_of_day != (previous + 1) % (24 * 60) || minute % 5 != 0)
+        return;
+
+    if (minute == 0) clock_decoration_hour(now_us);
+    if (char_test || clock_hour_scene_active() || clock_hour_scene_test_active()) return;
+
+    seed_random(now_us);
+    if ((unsigned)rand() % PERCENT_TOTAL < VISIT_CHANCE_PERCENT)
+        clock_decoration_show(now_us);
 }
 
 void clock_decoration_test(int64_t now_us)

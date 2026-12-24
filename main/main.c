@@ -17,8 +17,7 @@ void app_main(void)
     clock_network_start();
     while (true) {
         lv_timer_handler();
-        int quarter = chime_poll(clock_platform_now_us());
-        if (quarter >= 0) clock_ui_chime(quarter);
+        chime_poll(clock_platform_now_us());
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

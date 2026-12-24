@@ -12,6 +12,7 @@
 #include "clock_pixel_ui.h"
 #include "clock_timer.h"
 #include "clock_hour_scene.h"
+#include "clock_sunrise_kitty.h"
 #include "lvgl.h"
 
 static clock_model_t clock_state;
@@ -27,9 +28,11 @@ static lv_obj_t *colors_dialog;
 static lv_obj_t *wifi_dialog;
 static lv_obj_t *wifi_status_label;
 static lv_obj_t *wifi_reset_confirm;
-static lv_obj_t *startup_wifi_button;
+static lv_obj_t *sunrise;
+static uint32_t sunrise_started_at;
+enum { SUNRISE_MS = 15000, SUNRISE_PIXEL = 8 };
 static lv_obj_t *sounds_dialog;
-static lv_obj_t *sound_name_label;
+static lv_obj_t *sound_pickers[CHIME_SLOT_COUNT];
 static lv_obj_t *volume_label;
 static lv_obj_t *brightness_label;
 static lv_obj_t *timer_dialog, *timer_status, *timer_stop_panel;
@@ -65,7 +68,8 @@ static void load_preferences(void)
         .text = CLOCK_PIXEL_TEXT,
         .volume = chime_get_volume(),
         .beep_mode = chime_get_mode(),
-        .sound = chime_get_sound(),
+        .sound = chime_get_sound(CHIME_SLOT_QUARTER),
+        .hour_sound = chime_get_sound(CHIME_SLOT_HOUR),
         .show_date = 1,
         .show_seconds = 0,
         .brightness = 100,
@@ -77,13 +81,15 @@ static void load_preferences(void)
         if (saved.volume <= 100) preferences.volume = saved.volume;
         if (saved.beep_mode <= CHIME_MODE_ALWAYS) preferences.beep_mode = saved.beep_mode;
         if (saved.sound < CHIME_SOUND_COUNT) preferences.sound = saved.sound;
+        preferences.hour_sound = saved.hour_sound < CHIME_SOUND_COUNT ? saved.hour_sound : preferences.sound;
         if (saved.show_date <= 1) preferences.show_date = saved.show_date;
         if (saved.show_seconds <= 1) preferences.show_seconds = saved.show_seconds;
         if (saved.brightness >= 5 && saved.brightness <= 100) preferences.brightness = saved.brightness;
     }
     chime_set_volume(preferences.volume);
     chime_set_mode((chime_mode_t)preferences.beep_mode);
-    chime_set_sound((chime_sound_t)preferences.sound);
+    chime_set_sound(CHIME_SLOT_QUARTER, (chime_sound_t)preferences.sound);
+    chime_set_sound(CHIME_SLOT_HOUR, (chime_sound_t)preferences.hour_sound);
     clock_platform_set_brightness(preferences.brightness);
     committed_preferences = preferences;
 }
@@ -145,6 +151,7 @@ static void close_options(lv_event_t *event)
     lv_obj_add_flag(colors_dialog, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(wifi_dialog, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(wifi_reset_confirm, LV_OBJ_FLAG_HIDDEN);
+    for (unsigned slot = 0; slot < CHIME_SLOT_COUNT; ++slot) lv_dropdown_close(sound_pickers[slot]);
     lv_obj_add_flag(sounds_dialog, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(timer_dialog, LV_OBJ_FLAG_HIDDEN);
 }
@@ -213,38 +220,33 @@ static void timer_action(lv_event_t *event)
 static void open_sounds(lv_event_t *event)
 {
     (void)event;
-    lv_label_set_text(sound_name_label, chime_sound_name(chime_get_sound()));
+    for (unsigned slot = 0; slot < CHIME_SLOT_COUNT; ++slot)
+        lv_dropdown_set_selected(sound_pickers[slot], chime_get_sound((chime_slot_t)slot));
     lv_display_trigger_activity(NULL);
     lv_obj_move_foreground(sounds_dialog);
     lv_obj_remove_flag(sounds_dialog, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void sound_action(lv_event_t *event)
+static void sound_selection_changed(lv_event_t *event)
 {
-    intptr_t action = (intptr_t)lv_event_get_user_data(event);
-    if (action == 0 || action == 1) {
-        unsigned sound = (chime_get_sound() + (action ? 1 : CHIME_SOUND_COUNT - 1)) % CHIME_SOUND_COUNT;
-        chime_set_sound((chime_sound_t)sound);
-        preferences.sound = sound;
-        preferences_changed();
-        lv_label_set_text(sound_name_label, chime_sound_name((chime_sound_t)sound));
-    } else if (action == 2) chime_preview_sound();
-    else lv_obj_add_flag(sounds_dialog, LV_OBJ_FLAG_HIDDEN);
+    chime_slot_t slot = (chime_slot_t)(uintptr_t)lv_event_get_user_data(event);
+    chime_sound_t sound = (chime_sound_t)lv_dropdown_get_selected(lv_event_get_target(event));
+    chime_set_sound(slot, sound);
+    if (slot == CHIME_SLOT_HOUR) preferences.hour_sound = sound;
+    else preferences.sound = sound;
+    preferences_changed();
+    chime_preview_slot(slot);
     lv_display_trigger_activity(NULL);
 }
 
-static void test_animations(lv_event_t *event)
+static void sound_action(lv_event_t *event)
 {
-    (void)event;
-    close_options(NULL);
-    clock_decoration_test(clock_platform_now_us());
-}
-
-static void test_characters(lv_event_t *event)
-{
-    (void)event;
-    close_options(NULL);
-    clock_decoration_test_chars(clock_platform_now_us());
+    if ((intptr_t)lv_event_get_user_data(event) == 0) chime_preview_sound();
+    else {
+        save_preferences();
+        lv_obj_add_flag(sounds_dialog, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_display_trigger_activity(NULL);
 }
 
 static void update_date_visibility(void)
@@ -331,9 +333,94 @@ static void beep_mode_changed(lv_event_t *event)
     }
 }
 
+static void draw_sunrise_kitty(lv_layer_t *layer, lv_draw_rect_dsc_t *rect,
+                               const lv_area_t *bounds, unsigned elapsed)
+{
+    enum {
+        PIXEL = 4, WAVE_FRAME_MS = 450, SPIN_FRAME_MS = 180, WAVE_FRAMES = 4,
+        START_MS = 1800, PAUSE_MS = 1000,
+        WAVE_MS = WAVE_FRAMES * WAVE_FRAME_MS,
+        LOOP_MS = WAVE_MS + (SUNRISE_KITTY_FRAMES - WAVE_FRAMES) * SPIN_FRAME_MS + PAUSE_MS,
+    };
+    unsigned animation_ms = elapsed > START_MS ? (elapsed - START_MS) % LOOP_MS : 0;
+    unsigned frame = animation_ms < WAVE_MS ? animation_ms / WAVE_FRAME_MS :
+                     WAVE_FRAMES + (animation_ms - WAVE_MS) / SPIN_FRAME_MS;
+    frame = LV_MIN(frame, SUNRISE_KITTY_FRAMES - 1);
+    int x_origin = bounds->x2 + 1 - SUNRISE_KITTY_SIZE * PIXEL - 70;
+    int y_origin = bounds->y2 + 1 - SUNRISE_KITTY_SIZE * PIXEL - 36;
+    for (int y = 0; y < SUNRISE_KITTY_SIZE; ++y) {
+        for (int x = 0; x < SUNRISE_KITTY_SIZE;) {
+            unsigned ink = sunrise_kitty_pixels[frame][y * SUNRISE_KITTY_SIZE + x];
+            if (!ink) { ++x; continue; }
+            int end = x + 1;
+            while (end < SUNRISE_KITTY_SIZE &&
+                   sunrise_kitty_pixels[frame][y * SUNRISE_KITTY_SIZE + end] == ink) ++end;
+            rect->bg_color = lv_color_hex(sunrise_kitty_palette[ink]);
+            lv_area_t run = {x_origin + x * PIXEL, y_origin + y * PIXEL,
+                             x_origin + end * PIXEL - 1, y_origin + (y + 1) * PIXEL - 1};
+            lv_draw_rect(layer, rect, &run);
+            x = end;
+        }
+    }
+}
+
+static void draw_sunrise(lv_event_t *event)
+{
+    lv_obj_t *splash = lv_event_get_target(event);
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t bounds;
+    lv_obj_get_coords(splash, &bounds);
+    int width = lv_area_get_width(&bounds);
+    int height = lv_area_get_height(&bounds);
+    unsigned elapsed = LV_MIN(lv_tick_elaps(sunrise_started_at), SUNRISE_MS);
+    int horizon = height * 3 / 4 / SUNRISE_PIXEL;
+    int center = width / (2 * SUNRISE_PIXEL);
+    int sun_y = horizon + 12 - (int)(elapsed * 29 / SUNRISE_MS);
+    static const uint32_t night[] = {0x12162e, 0x2b2049, 0x4d2b58, 0x78415c};
+    static const uint32_t dawn[] = {0x293569, 0x61508b, 0xb16082, 0xf9a070};
+    lv_draw_rect_dsc_t rect;
+    lv_draw_rect_dsc_init(&rect);
+    rect.bg_opa = LV_OPA_COVER;
+    rect.bg_color = lv_color_hex(0x191c32);
+    lv_draw_rect(layer, &rect, &bounds);
+    lv_opa_t blend = (lv_opa_t)(elapsed * LV_OPA_COVER / SUNRISE_MS);
+    for (int band = 0; band < 4; ++band) {
+        lv_area_t strip = {bounds.x1, bounds.y1 + horizon * band / 4 * SUNRISE_PIXEL,
+                           bounds.x2, bounds.y1 + horizon * (band + 1) / 4 * SUNRISE_PIXEL - 1};
+        rect.bg_color = lv_color_mix(lv_color_hex(dawn[band]), lv_color_hex(night[band]), blend);
+        lv_draw_rect(layer, &rect, &strip);
+    }
+    for (int row = -12; row <= 12; ++row) {
+        int y = sun_y + row;
+        if (y < 0 || y >= horizon) continue;
+        int half_width = 12;
+        while (half_width * half_width + row * row > 144) --half_width;
+        lv_area_t ray = {bounds.x1 + (center - half_width) * SUNRISE_PIXEL, bounds.y1 + y * SUNRISE_PIXEL,
+                         bounds.x1 + (center + half_width + 1) * SUNRISE_PIXEL - 1,
+                         bounds.y1 + (y + 1) * SUNRISE_PIXEL - 1};
+        rect.bg_color = lv_color_hex(row < -4 ? 0xfff2ac : row < 5 ? 0xffce63 : 0xff914f);
+        lv_draw_rect(layer, &rect, &ray);
+    }
+    rect.bg_color = lv_color_hex(0x2a2943);
+    lv_area_t ridge = {bounds.x1, bounds.y1 + horizon * SUNRISE_PIXEL,
+                       bounds.x2, bounds.y1 + (horizon + 1) * SUNRISE_PIXEL - 1};
+    lv_draw_rect(layer, &rect, &ridge);
+    draw_sunrise_kitty(layer, &rect, &bounds, elapsed);
+}
+
+static void skip_sunrise(lv_event_t *event)
+{
+    lv_indev_wait_release(lv_event_get_indev(event));
+    lv_obj_add_flag(sunrise, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void update_clock(lv_timer_t *timer)
 {
     (void)timer;
+    if (!lv_obj_has_flag(sunrise, LV_OBJ_FLAG_HIDDEN)) {
+        if (lv_tick_elaps(sunrise_started_at) >= SUNRISE_MS) lv_obj_add_flag(sunrise, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_invalidate(sunrise);
+    }
     // Coalesce slider drags and rapid selections into a single flash write.
     if (save_pending && lv_tick_elaps(preferences_changed_at) >= 750) save_preferences();
     int64_t monotonic = clock_platform_now_us();
@@ -362,7 +449,6 @@ static void update_clock(lv_timer_t *timer)
     static uint32_t time_generation;
     bool corrected = network.time_valid && network.time_generation != time_generation;
     if (corrected) {
-        bool was_running = clock_state.is_set;
         clock_time_t previous_time;
         bool had_previous = clock_model_read(&clock_state, monotonic, &previous_time);
         corrected = clock_model_sync_utc(&clock_state, network.utc_seconds, network.sampled_at_us);
@@ -375,10 +461,6 @@ static void update_clock(lv_timer_t *timer)
                   (previous_time.year != corrected_time.year || previous_time.month != corrected_time.month ||
                    previous_time.day != corrected_time.day)))) clock_hour_scene_reset();
             chime_clock_sync_utc(network.utc_seconds, network.sampled_at_us);
-            if (!was_running) {
-                close_options(NULL);
-                clock_decoration_show(monotonic);
-            }
         }
     }
     if (!lv_obj_has_flag(wifi_dialog, LV_OBJ_FLAG_HIDDEN)) {
@@ -408,6 +490,7 @@ static void update_clock(lv_timer_t *timer)
     clock_time_t now;
     if (clock_model_read(&clock_state, monotonic, &now)) {
         unsigned millisecond = (unsigned)((monotonic - clock_state.set_at_us) / 1000 % 1000);
+        clock_decoration_clock_tick(monotonic, now.hour, now.minute, corrected);
         clock_hour_scene_poll(monotonic, now.minute, now.second, millisecond);
         lv_obj_remove_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         if (preferences.show_date) lv_obj_remove_flag(date_label, LV_OBJ_FLAG_HIDDEN);
@@ -471,11 +554,6 @@ static void open_settings(lv_event_t *event)
     if (clock_model_read(&clock_state, clock_platform_now_us(), &now)) {
         draft_hour = now.hour;
         draft_minute = now.minute;
-        lv_obj_remove_flag(cancel_button, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(startup_wifi_button, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(cancel_button, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(startup_wifi_button, LV_OBJ_FLAG_HIDDEN);
     }
     update_draft();
     lv_display_trigger_activity(NULL);
@@ -489,10 +567,10 @@ static void start_clock(lv_event_t *event)
     int64_t now_us = clock_platform_now_us();
     clock_hour_scene_reset();
     clock_model_set(&clock_state, draft_hour, draft_minute, now_us);
+    clock_decoration_clock_tick(now_us, draft_hour, draft_minute, true);
     chime_clock_started(draft_hour, draft_minute, now_us);
     update_clock(NULL);
     close_options(NULL);
-    clock_decoration_show(now_us);
 }
 
 static void cancel_settings(lv_event_t *event)
@@ -614,11 +692,7 @@ void clock_ui_create(void)
     lv_obj_t *seconds_button = button(options, preferences.show_seconds ? "Seconds: On" : "Seconds: Off", -197, 220, toggle_seconds, 0);
     lv_obj_set_width(seconds_button, 210);
     seconds_toggle_label = lv_obj_get_child(seconds_button, 0);
-    lv_obj_t *test_button = button(options, "Test animations", 48, 220, test_animations, 0);
-    lv_obj_set_width(test_button, 250);
-    lv_obj_t *test_char_button = button(options, "Test char", 273, 220, test_characters, 0);
-    lv_obj_set_width(test_char_button, 170);
-    lv_obj_t *done_button = button(options, "Done", 430, 220, close_options, 0);
+    lv_obj_t *done_button = button(options, "Done", 385, 220, close_options, 0);
     lv_obj_set_width(done_button, 115);
 
     dialog = lv_obj_create(screen);
@@ -640,7 +714,6 @@ void clock_ui_create(void)
     button(dialog, "Min -", 67, 30, adjust, 2);
     button(dialog, "Min +", 201, 30, adjust, 3);
     cancel_button = button(dialog, "Cancel", -180, 125, cancel_settings, 0);
-    startup_wifi_button = button(dialog, "Wi-Fi", -180, 125, open_wifi, 0);
     button(dialog, "Sounds", 0, 125, open_sounds, 0);
     button(dialog, "Start", 180, 125, start_clock, 0);
     colors_dialog = clock_color_picker_create(screen, preferences.background, preferences.text, colors_changed);
@@ -694,16 +767,24 @@ void clock_ui_create(void)
     lv_obj_t *sound_title = lv_label_create(sounds_dialog);
     lv_label_set_text(sound_title, "Choose sounds");
     lv_obj_align(sound_title, LV_ALIGN_TOP_MID, 0, 10);
-    sound_name_label = lv_label_create(sounds_dialog);
-    lv_obj_set_style_text_font(sound_name_label, &clock_pixel_title, 0);
-    lv_obj_align(sound_name_label, LV_ALIGN_CENTER, 0, -50);
-    lv_obj_t *previous_sound = button(sounds_dialog, "Previous", -245, 40, sound_action, 0);
-    lv_obj_set_width(previous_sound, 160);
-    lv_obj_t *next_sound = button(sounds_dialog, "Next", 245, 40, sound_action, 1);
-    lv_obj_set_width(next_sound, 160);
-    lv_obj_t *preview_sound = button(sounds_dialog, "Preview", 0, 40, sound_action, 2);
+    const char *const sound_slots[] = {"On the hour", "Quarter hours (:15, :30, :45)"};
+    for (unsigned slot = 0; slot < CHIME_SLOT_COUNT; ++slot) {
+        lv_obj_t *label = lv_label_create(sounds_dialog);
+        lv_label_set_text(label, sound_slots[slot]);
+        lv_obj_align(label, LV_ALIGN_TOP_LEFT, 36, 53 + (int)slot * 100);
+        lv_obj_t *picker = lv_dropdown_create(sounds_dialog);
+        sound_pickers[slot] = picker;
+        lv_obj_set_width(picker, 640);
+        lv_obj_align(picker, LV_ALIGN_TOP_LEFT, 36, 79 + (int)slot * 100);
+        lv_dropdown_clear_options(picker);
+        for (unsigned sound = 0; sound < CHIME_SOUND_COUNT; ++sound)
+            lv_dropdown_add_option(picker, chime_sound_name((chime_sound_t)sound), LV_DROPDOWN_POS_LAST);
+        lv_dropdown_set_selected(picker, chime_get_sound((chime_slot_t)slot));
+        lv_obj_add_event_cb(picker, sound_selection_changed, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)slot);
+    }
+    lv_obj_t *preview_sound = button(sounds_dialog, "Preview", -110, 112, sound_action, 0);
     lv_obj_set_width(preview_sound, 160);
-    button(sounds_dialog, "Back", 0, 115, sound_action, 3);
+    button(sounds_dialog, "Back", 110, 112, sound_action, 1);
     lv_obj_add_flag(sounds_dialog, LV_OBJ_FLAG_HIDDEN);
     timer_dialog = lv_obj_create(screen);
     lv_obj_set_size(timer_dialog, 760, 460);
@@ -751,13 +832,20 @@ void clock_ui_create(void)
     button(timer_stop_panel, "Stop", 0, 35, timer_action, 2);
     lv_obj_add_flag(timer_stop_panel, LV_OBJ_FLAG_HIDDEN);
     clock_pixel_style_controls(screen);
-    open_settings(NULL);
-    lv_timer_create(update_clock, 100, NULL);
-}
+    lv_obj_add_flag(dialog, LV_OBJ_FLAG_HIDDEN);
 
-void clock_ui_chime(int quarter)
-{
+    sunrise = lv_obj_create(screen);
+    lv_obj_remove_style_all(sunrise);
+    lv_obj_set_size(sunrise, LV_PCT(100), LV_PCT(100));
+    lv_obj_remove_flag(sunrise, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(sunrise, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(sunrise, draw_sunrise, LV_EVENT_DRAW_MAIN, NULL);
+    lv_obj_add_event_cb(sunrise, skip_sunrise, LV_EVENT_PRESSED, NULL);
+    sunrise_started_at = lv_tick_get();
+
     int64_t now_us = clock_platform_now_us();
-    if (quarter == 0) clock_decoration_hour(now_us);
-    else if (quarter >= 1 && quarter <= 3) clock_decoration_show(now_us);
+    clock_model_set(&clock_state, 10, 20, now_us);
+    chime_clock_started(10, 20, now_us);
+    update_clock(NULL);
+    lv_timer_create(update_clock, 100, NULL);
 }

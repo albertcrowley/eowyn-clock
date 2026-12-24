@@ -7,7 +7,7 @@
 #include "chime_schedule.h"
 #include "clock_model.h"
 
-enum { SAMPLE_RATE = CHIME_SAMPLE_RATE, PREVIEW = 4, MANUAL_PREVIEW = 5, FRAMES = 128 };
+enum { SAMPLE_RATE = CHIME_SAMPLE_RATE, MANUAL_PREVIEW = 5, PREVIEW_HOUR, PREVIEW_QUARTER, FRAMES = 128 };
 static const unsigned frequencies[] = {1047, 523, 659, 784};
 static chime_schedule_t schedule;
 static atomic_uint volume_percent = 50;
@@ -15,7 +15,10 @@ static chime_mode_t mode = CHIME_MODE_ALWAYS;
 static clock_model_t local_clock;
 static unsigned current_hour;
 static atomic_bool sound_enabled = true;
-static atomic_uint selected_sound = CHIME_SOUND_FAIRY;
+static atomic_uint selected_sound[CHIME_SLOT_COUNT] = {
+    [CHIME_SLOT_HOUR] = CHIME_SOUND_FAIRY,
+    [CHIME_SLOT_QUARTER] = CHIME_SOUND_FAIRY,
+};
 static atomic_bool manual_preview;
 static atomic_uint alarm_generation;
 static atomic_bool alarm_active;
@@ -34,16 +37,29 @@ static const char *const sound_names[] = {
     "Cat chat", "Gentle digital", "Fairy bells", "Retro game"
 };
 
-void chime_set_sound(chime_sound_t sound)
+void chime_set_sound(chime_slot_t slot, chime_sound_t sound)
 {
-    if ((unsigned)sound < CHIME_SOUND_COUNT) atomic_store(&selected_sound, sound);
+    if ((unsigned)slot < CHIME_SLOT_COUNT && (unsigned)sound < CHIME_SOUND_COUNT)
+        atomic_store(&selected_sound[slot], sound);
 }
-chime_sound_t chime_get_sound(void) { return (chime_sound_t)atomic_load(&selected_sound); }
+
+chime_sound_t chime_get_sound(chime_slot_t slot)
+{
+    return (chime_sound_t)atomic_load(&selected_sound[slot]);
+}
+
 const char *chime_sound_name(chime_sound_t sound)
 {
-    return (unsigned)sound < CHIME_SOUND_COUNT ? sound_names[sound] : "Unknown";
+    if ((unsigned)sound < CHIME_SOUND_FIRST_CLIP) return sound_names[sound];
+    if ((unsigned)sound < CHIME_SOUND_COUNT) return chime_clips[sound - CHIME_SOUND_FIRST_CLIP].name;
+    return "Unknown";
 }
 void chime_preview_sound(void) { chime_output_submit(MANUAL_PREVIEW); }
+
+void chime_preview_slot(chime_slot_t slot)
+{
+    chime_output_submit(slot == CHIME_SLOT_HOUR ? PREVIEW_HOUR : PREVIEW_QUARTER);
+}
 
 static void update_sound_enabled(void)
 {
@@ -153,9 +169,37 @@ static void synth_note(unsigned frequency, unsigned duration_ms, unsigned kind)
     }
 }
 
+static void play_clip(const chime_clip_t *clip)
+{
+    int16_t stereo[FRAMES * 2];
+    float gain = playback_gain();
+    for (size_t offset = 0; offset < clip->frames; offset += FRAMES) {
+        bool alarm = atomic_load(&alarm_playing);
+        if ((!alarm && atomic_load(&alarm_active)) ||
+            (alarm && (!atomic_load(&alarm_active) ||
+                       atomic_load(&playing_generation) != atomic_load(&alarm_generation) % 1000000))) break;
+        size_t frames = clip->frames - offset;
+        if (frames > FRAMES) frames = FRAMES;
+        float target = playback_gain();
+        float step = (target - gain) / frames;
+        for (size_t i = 0; i < frames; ++i) {
+            gain += step;
+            stereo[2 * i] = stereo[2 * i + 1] = (int16_t)(clip->samples[offset + i] * gain);
+        }
+        gain = target;
+        chime_output_write(stereo, frames);
+    }
+}
+
 static void play_quarter(unsigned quarter)
 {
-    unsigned sound = atomic_load(&selected_sound);
+    chime_sound_t sound = chime_get_sound(quarter == 0 ? CHIME_SLOT_HOUR : CHIME_SLOT_QUARTER);
+    if (sound >= CHIME_SOUND_FIRST_CLIP) {
+        const chime_clip_t *clip = &chime_clips[sound - CHIME_SOUND_FIRST_CLIP];
+        printf("Chime :%02u: %s\n", quarter * 15, clip->name);
+        play_clip(clip);
+        return;
+    }
     unsigned beeps = quarter == 0 ? 2 : 1;
     printf("Chime :%02u: %u beep(s), %u Hz\n", quarter * 15, beeps, frequencies[quarter]);
     for (unsigned i = 0; i < beeps; ++i) {
@@ -178,19 +222,20 @@ static void play_quarter(unsigned quarter)
 static void play_request(int request)
 {
     bool alarm = request >= 100;
+    bool audition = request == MANUAL_PREVIEW || request == PREVIEW_HOUR || request == PREVIEW_QUARTER;
     unsigned ticket = alarm ? (unsigned)(request - 100) : 0;
     if (alarm && (!atomic_load(&alarm_active) || ticket != atomic_load(&alarm_generation) % 1000000)) return;
     if (!alarm && atomic_load(&alarm_active)) return;
-    if (!alarm && request != MANUAL_PREVIEW && !atomic_load_explicit(&sound_enabled, memory_order_relaxed)) {
+    if (!alarm && !audition && !atomic_load_explicit(&sound_enabled, memory_order_relaxed)) {
         return;
     }
     atomic_store(&playing_generation, ticket);
     atomic_store(&alarm_playing, alarm);
-    atomic_store(&manual_preview, request == MANUAL_PREVIEW);
+    atomic_store(&manual_preview, audition);
     audio(0, 80);
     chime_output_begin();
     audio(0, 10);
-    if (request == PREVIEW || request == MANUAL_PREVIEW) {
+    if (request == MANUAL_PREVIEW) {
         printf("Chime preview: hour, :15, :30, :45\n");
         for (unsigned quarter = 0; quarter < 4; ++quarter) {
             if (atomic_load(&alarm_active) && !alarm) break;
@@ -199,6 +244,8 @@ static void play_request(int request)
             }
             play_quarter(quarter);
         }
+    } else if (request == PREVIEW_HOUR || request == PREVIEW_QUARTER) {
+        play_quarter(request == PREVIEW_HOUR ? 0 : 1);
     } else {
         play_quarter(alarm ? 1 : (unsigned)request);
     }
@@ -220,10 +267,6 @@ void chime_clock_started(unsigned hour, unsigned minute, int64_t now_us)
     current_hour = hour;
     update_sound_enabled();
     chime_schedule_start(&schedule, minute, now_us);
-    const int preview = PREVIEW;
-    if (atomic_load_explicit(&sound_enabled, memory_order_relaxed)) {
-        chime_output_submit(preview);
-    }
 }
 
 int chime_poll(int64_t now_us)

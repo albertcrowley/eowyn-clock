@@ -17,6 +17,7 @@ typedef struct {
     uint32_t show_date;
     uint32_t show_seconds;
     uint32_t brightness;
+    uint32_t hour_sound;
 } clock_preferences_t;
 
 bool clock_platform_load_preferences(clock_preferences_t *preferences);

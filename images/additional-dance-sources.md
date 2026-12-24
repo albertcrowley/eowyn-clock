@@ -23,3 +23,5 @@ Subjects:
 - Two Ghibli soot sprites with big white eyes and little limbs dancing together.
 - Totoro the large grey forest spirit holding a leaf umbrella and gently dancing.
 - Green Yoshi dancing with articulated arm swings, head bobs, and alternating kicks.
+
+Raccoon peeking from a trash can was generated with OpenAI image generation as a four-frame 2x2 pixel-art sheet.

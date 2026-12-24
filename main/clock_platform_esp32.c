@@ -33,7 +33,7 @@ bool clock_platform_load_preferences(clock_preferences_t *preferences)
     result = nvs_open(preferences_namespace, NVS_READONLY, &handle);
     if (result != ESP_OK) return false;
 
-    clock_preferences_t saved = { .show_date = 1, .show_seconds = 0, .brightness = 100 };
+    clock_preferences_t saved = { .show_date = 1, .show_seconds = 0, .brightness = 100, .hour_sound = UINT32_MAX };
     size_t size = sizeof(saved);
     result = nvs_get_blob(handle, preferences_key, &saved, &size);
     nvs_close(handle);
@@ -41,6 +41,7 @@ bool clock_platform_load_preferences(clock_preferences_t *preferences)
         (size != offsetof(clock_preferences_t, show_date) &&
          size != offsetof(clock_preferences_t, show_seconds) &&
          size != offsetof(clock_preferences_t, brightness) &&
+         size != offsetof(clock_preferences_t, hour_sound) &&
          size != sizeof(saved))) return false;
 
     *preferences = saved;

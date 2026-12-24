@@ -20,7 +20,7 @@ set(CLOCK_DIR "${CMAKE_CURRENT_LIST_DIR}/../main")
 add_executable(eowyn-clock-simulator WIN32
     main_windows.c clock_platform_windows.c clock_network_windows.c chime_output_windows.c ui_smoke_test.c
     "${CLOCK_DIR}/clock_ui.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c" "${CLOCK_DIR}/clock_timer.c"
-    "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_schedule.c"
+    "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_clips.c" "${CLOCK_DIR}/chime_schedule.c"
     "${CLOCK_DIR}/clock_decoration.c" "${CLOCK_DIR}/clock_color_picker.c"
     "${CLOCK_DIR}/clock_pixel_ui.c" "${CLOCK_DIR}/clock_pixel_fonts.c" "${CLOCK_DIR}/clock_kitty_sprite.c" "${CLOCK_DIR}/clock_dance_sprites.c" "${CLOCK_DIR}/clock_reveal.c" "${CLOCK_DIR}/clock_motion.c" "${CLOCK_DIR}/clock_hour_cat.c" "${CLOCK_DIR}/clock_hour_kiki.c" "${CLOCK_DIR}/clock_hour_broom_girl.c" "${CLOCK_DIR}/clock_hour_dragon.c" "${CLOCK_DIR}/clock_hour_pet_cat.c" "${CLOCK_DIR}/clock_hour_scene.c")
 target_include_directories(eowyn-clock-simulator PRIVATE "${CLOCK_DIR}" "../components/clock_network/include")
@@ -35,7 +35,7 @@ endif()
 enable_testing()
 add_executable(clock-logic-tests
     "../tests/desktop_test.c" "${CLOCK_DIR}/clock_model.c" "${CLOCK_DIR}/clock_calendar.c" "${CLOCK_DIR}/clock_timer.c"
-    "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_schedule.c")
+    "${CLOCK_DIR}/chime.c" "${CLOCK_DIR}/chime_clips.c" "${CLOCK_DIR}/chime_schedule.c")
 target_include_directories(clock-logic-tests PRIVATE "${CLOCK_DIR}")
 if(MINGW)
     target_link_options(clock-logic-tests PRIVATE -static -static-libgcc)

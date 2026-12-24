@@ -138,20 +138,27 @@ int main(void)
 
     chime_init();
     assert(chime_get_volume() == 50);
-    assert(chime_get_sound() == CHIME_SOUND_FAIRY);
-    chime_set_sound(CHIME_SOUND_ORIGINAL);
+    assert(chime_get_sound(CHIME_SLOT_QUARTER) == CHIME_SOUND_FAIRY);
+    chime_set_sound(CHIME_SLOT_QUARTER, CHIME_SOUND_ORIGINAL);
+    chime_set_sound(CHIME_SLOT_HOUR, CHIME_SOUND_ORIGINAL);
     chime_set_volume(0);
-    chime_clock_started(0, 0, 0);
+    chime_clock_started(10, 20, 0);
+    assert(captured == 0);
+    chime_preview_sound();
     assert(captured > 0 && peak() == 0);
     captured = 0;
     chime_set_volume(200);
     assert(chime_get_volume() == 100);
     chime_clock_started(0, 0, 0);
+    assert(captured == 0);
+    chime_preview_sound();
     assert(peak() >= 32700);
     check_preview_tones();
     captured = 0;
     chime_set_volume(50);
     chime_clock_started(0, 14, 0);
+    assert(captured == 0);
+    chime_preview_sound();
     assert(peak() >= 16300 && peak() <= 16384);
     captured = 0;
     assert(chime_poll(MINUTE - 1) == -1);
@@ -195,7 +202,7 @@ int main(void)
     assert(captured > 0);
     captured = 0;
     chime_clock_started(23, 44, 0);
-    assert(captured > 0);
+    assert(captured == 0);
     captured = 0;
     assert(chime_poll(MINUTE) == 3);
     assert(captured > 0);
@@ -231,8 +238,8 @@ int main(void)
     uint32_t hashes[CHIME_SOUND_COUNT] = {0};
     chime_set_mode(CHIME_MODE_ALWAYS);
     for (unsigned sound = 0; sound < CHIME_SOUND_COUNT; ++sound) {
-        chime_set_sound((chime_sound_t)sound);
-        assert(chime_get_sound() == (chime_sound_t)sound && *chime_sound_name((chime_sound_t)sound));
+        chime_set_sound(CHIME_SLOT_QUARTER, (chime_sound_t)sound);
+        assert(chime_get_sound(CHIME_SLOT_QUARTER) == (chime_sound_t)sound && *chime_sound_name((chime_sound_t)sound));
         captured = 0;
         play(1);
         assert(captured > 0 && peak() > 1000);
@@ -241,7 +248,25 @@ int main(void)
         for (unsigned earlier = 0; earlier < sound; ++earlier) assert(hashes[earlier] != hash);
         hashes[sound] = hash;
     }
-    chime_set_sound(CHIME_SOUND_CAT);
+    chime_set_sound(CHIME_SLOT_HOUR, CHIME_SOUND_FIRST_CLIP);
+    for (int mark = 0; mark < 4; ++mark) {
+        uint32_t hash = 2166136261u;
+        captured = 0;
+        play(mark);
+        for (size_t i = 0; i < captured; ++i) hash = (hash ^ (uint16_t)pcm[i * 2]) * 16777619u;
+        assert(hash == hashes[mark == 0 ? CHIME_SOUND_FIRST_CLIP : CHIME_SOUND_COUNT - 1]);
+    }
+    chime_set_mode(CHIME_MODE_OFF);
+    for (unsigned slot = 0; slot < CHIME_SLOT_COUNT; ++slot) {
+        uint32_t hash = 2166136261u;
+        captured = 0;
+        chime_preview_slot((chime_slot_t)slot);
+        for (size_t i = 0; i < captured; ++i) hash = (hash ^ (uint16_t)pcm[i * 2]) * 16777619u;
+        assert(hash == hashes[slot == CHIME_SLOT_HOUR ? CHIME_SOUND_FIRST_CLIP : CHIME_SOUND_COUNT - 1]);
+    }
+
+    chime_set_sound(CHIME_SLOT_HOUR, CHIME_SOUND_ORIGINAL);
+    chime_set_sound(CHIME_SLOT_QUARTER, CHIME_SOUND_CAT);
     chime_set_mode(CHIME_MODE_OFF);
     captured = 0;
     chime_preview_sound();

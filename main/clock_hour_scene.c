@@ -7,6 +7,19 @@
 #include "clock_pixel_ui.h"
 
 enum { SCENE_PITCH = 4, CAT_X = 200, YARN_END = 190, YARN_Y = 55, SLEEP_FRAME_MS = 5000 };
+enum { HEALTH_X = 48, HEALTH_CELLS = 180, HEALTH_Y = 31, HOUR_MS = 3600000 };
+static unsigned health_cells;
+static const clock_hour_scene_kind_t hour_rotation[] = {
+    CLOCK_HOUR_CAT, CLOCK_HOUR_KIKI, CLOCK_HOUR_BROOM_GIRL, CLOCK_HOUR_DRAGON,
+    CLOCK_HOUR_HEALTH_BAR,
+};
+enum { HOUR_ROTATION_COUNT = sizeof(hour_rotation) / sizeof(hour_rotation[0]) };
+
+clock_hour_scene_kind_t clock_hour_scene_pick(unsigned roll)
+{
+    return hour_rotation[roll % HOUR_ROTATION_COUNT];
+}
+
 static lv_obj_t *scene;
 static clock_hour_scene_kind_t active, next_scene, preview_kind;
 static bool finale, preview;
@@ -44,6 +57,35 @@ static void draw_color_run(lv_layer_t *layer, lv_draw_rect_dsc_t *d,
     lv_draw_rect(layer, d, &run);
 }
 
+static void draw_health_bar(lv_layer_t *layer, lv_draw_rect_dsc_t *d, const lv_area_t *area)
+{
+    static const uint16_t heart[] = {0x0c6, 0x1ef, 0x1ff, 0x1ff, 0x0fe, 0x07c, 0x038, 0x010};
+    for (unsigned y = 0; y < sizeof(heart) / sizeof(heart[0]); ++y) {
+        d->bg_color = lv_color_hex(y < 3 ? 0xff6380 : 0xe84460);
+        for (int x = 0; x < 9; ++x)
+            if (heart[y] & (1u << x)) draw_color_run(layer, d, area, 30 + x, 30 + x, 33 + (int)y);
+    }
+
+    for (int y = HEALTH_Y; y <= HEALTH_Y + 11; ++y) {
+        bool edge = y == HEALTH_Y || y == HEALTH_Y + 11;
+        d->bg_color = lv_color_hex(y < HEALTH_Y + 6 ? 0xd0e4ee : 0x819aaf);
+        draw_color_run(layer, d, area, HEALTH_X - (edge ? 1 : 2),
+                       HEALTH_X + HEALTH_CELLS + (edge ? 0 : 1), y);
+        if (edge) continue;
+        d->bg_color = lv_color_hex(0x293a52);
+        draw_color_run(layer, d, area, HEALTH_X, HEALTH_X + HEALTH_CELLS - 1, y);
+        if (health_cells) {
+            uint32_t fill = health_cells > HEALTH_CELLS / 2 ? 0x48d986 :
+                            health_cells > HEALTH_CELLS / 4 ? 0xffc252 : 0xf05267;
+            d->bg_color = lv_color_hex(y == HEALTH_Y + 1 ? 0xffecce : fill);
+            draw_color_run(layer, d, area, HEALTH_X, HEALTH_X + (int)health_cells - 1, y);
+        }
+        d->bg_color = lv_color_hex(0x172238);
+        for (int x = HEALTH_X + 18; x < HEALTH_X + HEALTH_CELLS; x += 18)
+            draw_color_run(layer, d, area, x, x, y);
+    }
+}
+
 static void draw_scene(lv_event_t *event)
 {
     lv_obj_t *object = lv_event_get_target(event);
@@ -54,6 +96,12 @@ static void draw_scene(lv_event_t *event)
     lv_draw_rect_dsc_init(&d);
     d.bg_opa = LV_OPA_COVER;
     clock_hour_scene_kind_t shown = preview ? preview_kind : active;
+    if (shown == CLOCK_HOUR_HEALTH_BAR) {
+        d.bg_color = lv_color_hex(0x172238);
+        lv_draw_rect(layer, &d, &area);
+        draw_health_bar(layer, &d, &area);
+        return;
+    }
     d.bg_color = lv_color_hex(shown == CLOCK_HOUR_CAT ? 0x38566b :
                               shown == CLOCK_HOUR_DRAGON ? 0x292b43 :
                               shown == CLOCK_HOUR_PET_CAT ? 0x59615c : 0x688eac);
@@ -165,7 +213,8 @@ bool clock_hour_scene_test_active(void) { return preview; }
 void clock_hour_scene_test(int64_t now_us)
 {
     preview = true;
-    preview_kind = (clock_hour_scene_kind_t)(CLOCK_HOUR_COUNT - 1);
+    preview_kind = hour_rotation[HOUR_ROTATION_COUNT - 1];
+    health_cells = HEALTH_CELLS;
     preview_at = now_us;
     pet_cat_action = CLOCK_PET_CAT_SIT;
     pet_cat_pose = pet_cat_x = 0;
@@ -177,11 +226,13 @@ void clock_hour_scene_test(int64_t now_us)
 void clock_hour_scene_hour(int64_t now_us, clock_hour_scene_kind_t selected)
 {
     if (selected < CLOCK_HOUR_NONE || selected >= CLOCK_HOUR_COUNT) selected = CLOCK_HOUR_NONE;
-    if ((active == CLOCK_HOUR_CAT || active == CLOCK_HOUR_DRAGON || active == CLOCK_HOUR_PET_CAT) && !finale) {
+    if ((active == CLOCK_HOUR_CAT || active == CLOCK_HOUR_DRAGON || active == CLOCK_HOUR_PET_CAT || active == CLOCK_HOUR_HEALTH_BAR) && !finale) {
         finale = true; finale_at = now_us; next_scene = selected;
+        if (active == CLOCK_HOUR_HEALTH_BAR && !preview) health_cells = 0;
         if (!preview) { cat_pose = 2; yarn_x = YARN_END; yarn_column = YARN_END; }
     } else {
         active = selected; finale = false;
+        if (active == CLOCK_HOUR_HEALTH_BAR && !preview) health_cells = HEALTH_CELLS;
         if (!preview) { cat_pose = flight_pose = flight_x = yarn_column = 0; yarn_x = 0; }
     }
     set_visibility();
@@ -257,13 +308,13 @@ void clock_hour_scene_poll(int64_t now_us, unsigned minute, unsigned second, uns
     int64_t preview_ms = preview ? (now_us - preview_at) / 1000 : 0;
     if (preview) {
         int64_t index = preview_ms / CLOCK_HOUR_SCENE_TEST_MS;
-        if (index >= CLOCK_HOUR_COUNT - CLOCK_HOUR_CAT) {
+        if (index >= HOUR_ROTATION_COUNT) {
             preview = false;
             set_visibility();
             if (!active) return;
             lv_obj_invalidate(scene);
         } else {
-            clock_hour_scene_kind_t next = (clock_hour_scene_kind_t)(CLOCK_HOUR_COUNT - 1 - index);
+            clock_hour_scene_kind_t next = hour_rotation[HOUR_ROTATION_COUNT - 1 - index];
             if (preview_kind != next) {
                 preview_kind = next;
                 lv_obj_invalidate(scene);
@@ -272,6 +323,18 @@ void clock_hour_scene_poll(int64_t now_us, unsigned minute, unsigned second, uns
         }
     }
     clock_hour_scene_kind_t shown = preview ? preview_kind : active;
+    if (shown == CLOCK_HOUR_HEALTH_BAR) {
+        unsigned duration = preview ? CLOCK_HOUR_SCENE_TEST_MS - CLOCK_HOUR_SCENE_FINALE_MS : HOUR_MS;
+        unsigned elapsed = preview ? (unsigned)preview_ms :
+                           finale ? duration : (minute * 60 + second) * 1000 + millisecond;
+        unsigned cells = elapsed >= duration ? 0 :
+                         ((duration - elapsed) * HEALTH_CELLS + duration - 1) / duration;
+        if (cells != health_cells) {
+            health_cells = cells;
+            lv_obj_invalidate(scene);
+        }
+        return;
+    }
     if (shown == CLOCK_HOUR_PET_CAT) {
         unsigned hour_ms = (minute * 60 + second) * 1000 + millisecond;
         poll_pet_cat(now_us, preview_ms, hour_ms);
